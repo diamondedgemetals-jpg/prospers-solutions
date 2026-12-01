@@ -1,3 +1,18 @@
+# AI photo name ideas that say what's in the photo (Nov 30, 2026)
+
+**Found:** the AI was never shown any photos (the "peek inside" feature from the plan was never built), so its name ideas for photos were just numbered dates like `2026-11-30_Photo_01.jpg`.
+
+**Now:**
+- For photos with unclear names (IMG_4021, 20261130_110447, 1795805751915...), the app sends a **small preview** (longest side 384px, usually 3-40 KB) with the file list, up to 60 per run. Clear names, documents and other files send no picture.
+- The AI **looks at each picture** and suggests a name that says what it shows, with the date in front, and can group photos by what they show. Live test on Paul's photos: "Houseplant new leaf", "Copper wire bundle inventory", "Electrical ballast label detail", "Withered houseplant leaves"; folders "Personal/Plants", "Work Photos", "Documents & IDs".
+- **Privacy rule for the AI:** pictures of IDs, certificates, leases, bills etc. are named by kind only ("Identification card front"). It must never copy numbers, names, addresses or birth dates into a name. Tested live with a made-up ID card: nothing personal in the name.
+- **User control:** a "Photo name ideas" tick box (on by default, remembered) under Private Mode. Private Mode sends nothing at all. The privacy note now says previews are sent.
+- Names remain ideas the user chooses (Use / Use all name ideas).
+- Sort My Photos stays fully on the device (no AI); for AI photo names use Pick Files with Private Mode off.
+- Server: previews validated (max 60 per request, 300 KB each); request limit raised to 8 MB.
+
+---
+
 # Name ideas you choose (Prospers no longer renames on its own) (Nov 30, 2026)
 
 - **Every file keeps its own name by default.** Prospers still sorts files into folders and sets copies aside, but it never changes a name unless the user chooses to.

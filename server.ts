@@ -937,7 +937,8 @@ Instructions:
 3. Provide a brief 4-10 word \`reason\` explaining the grouping or rename.
 4. When a file has \`photoTakenDate\`, that is the real date the photo or video was taken: use it (not modifiedDate) for any date-based folders or date-prefixed names. Month folders should look like "03 - March" so they sort in order.
 5. Files with \`hasPicture: true\` come with a small picture, sent after this text and labelled with its fileId. LOOK at each picture. Give it a \`newFileName\` that says what the photo shows in 2 to 6 plain everyday words (for example "Houseplant new leaf", "Copper wire bundle", "Electrical ballast label", "App home screen"), with the date in front when known, like "2026-11-30 - Houseplant new leaf.jpg". You may also use what the pictures show to group them into clear folders (for example "Plants", "Work Photos", "Documents & IDs").
-6. PRIVACY: if a picture shows a document, card or screen with personal information (ID or health card, licence, passport, certificate, lease, contract, bank or bill details), name only the KIND of item (for example "ID card front", "Birth certificate", "Lease page 8"). NEVER copy numbers, names, addresses, dates of birth, account details or any other personal details you can read in a picture into a file or folder name.`;
+6. PRIVACY: if a picture shows a document, card or screen with personal information (ID or health card, licence, passport, certificate, lease, contract, bank or bill details), name only the KIND of item (for example "ID card front", "Birth certificate", "Lease page 8"). NEVER copy numbers, names, addresses, dates of birth, account details or any other personal details you can read in a picture into a file or folder name.
+7. In \`batchSummary\`, say you SUGGESTED names (the user chooses which to use). Never say files were renamed.`;
         // Text first, then each picture with its fileId, so the AI can match them up
         const contents = pictures.length
           ? [
