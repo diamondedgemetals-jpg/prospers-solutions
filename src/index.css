@@ -16,6 +16,18 @@
   }
 }
 
+/* Dashboard writing is bold everywhere (Paul's request, Nov 30 2026). Headings stay the
+   biggest text, so the order of importance still reads clearly. Placeholder hints stay
+   lighter so they don't look like something the user already typed. */
+.app-bold,
+.app-bold *:not(svg):not(svg *) {
+  font-weight: 700 !important;
+}
+.app-bold input::placeholder,
+.app-bold textarea::placeholder {
+  font-weight: 500 !important;
+}
+
 @media print {
   body {
     background: #ffffff;

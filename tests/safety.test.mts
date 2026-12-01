@@ -76,3 +76,10 @@ const out2 = execSync(`sh "${path.join(dir, run, '_Undo', 'Undo-Organize.sh')}"`
 assert.match(out2, /Moved: 4/, out2);
 for (const f of awkward) assert.equal(fs.readFileSync(path.join(dir, f), 'utf8'), 'data:' + f, f);
 console.log('ALL SAFETY TESTS PASSED');
+
+// Big saves are split into parts under the size limit, in order
+import { splitBySize } from '../src/lib/organizerSafety.ts';
+assert.deepEqual(splitBySize([4, 4, 4, 9, 1], (n) => n, 8), [[4, 4], [4], [9], [1]]);
+assert.deepEqual(splitBySize([], (n: number) => n, 8), []);
+assert.deepEqual(splitBySize([1, 2, 3], (n) => n, 100), [[1, 2, 3]]);
+console.log('SPLIT TESTS PASSED');

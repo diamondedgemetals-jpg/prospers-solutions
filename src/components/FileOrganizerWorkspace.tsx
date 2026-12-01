@@ -1,4 +1,4 @@
-import { isPhoneApp, saveFile } from "../lib/saveFile";
+import { isPhoneApp, isSmallDevice, saveFile, writeToPhone, PHONE_SAVE_FOLDER } from "../lib/saveFile";
 import {
   PHOTO_EXTS,
   VIDEO_EXTS,
@@ -7,7 +7,7 @@ import {
   groupSimilar,
   readCameraDate,
 } from "../lib/photoTools";
-import { photoPlan } from "../lib/photoPlanner";
+import { keepOriginalPhotoName, photoPlan } from "../lib/photoPlanner";
 import { apiFetch, readJson } from "../lib/api";
 import {
   choicesFromAnswers,
@@ -53,6 +53,7 @@ import {
   isOldFile,
   loadSavedStyles,
   makeDestinationsUnique,
+  splitBySize,
   runFolderName,
   storeSavedStyles,
   type FilingStyle,
@@ -94,6 +95,11 @@ type OrganizerStage =
   | "done";
 
 const MAX_FILES = 2000;
+/** Sort My Photos: how many photos go through in one run (the user taps "Next" for the rest) */
+export const PHOTO_BATCH = 500;
+/** Sort My Photos can take a whole phone gallery: it is worked through 500 at a time */
+const MAX_PHOTO_FILES = 20000;
+const fileCap = (photoMode: boolean) => (photoMode ? MAX_PHOTO_FILES : MAX_FILES);
 const MAX_DEPTH = 8;
 const MAX_SNIPPETS = 150;
 const MAX_HASH_BYTES = 200 * 1024 * 1024;
@@ -236,7 +242,7 @@ async function writeWithoutOverwrite(
 }
 
 /** Browser: normal download. Phone app: save + Share sheet (see lib/saveFile). */
-function triggerDownload(blob: Blob, fileName: string): Promise<void> {
+function triggerDownload(blob: Blob, fileName: string): Promise<string> {
   return saveFile(blob, fileName);
 }
 
@@ -308,6 +314,9 @@ export function FileOrganizerWorkspace() {
   // "Sort My Photos": when true, the next scan goes straight to a sorted photo plan
   const photoModeRef = useRef<boolean>(false);
   const [photoRun, setPhotoRun] = useState<boolean>(false);
+  // Big photo picks are worked through PHOTO_BATCH at a time: the rest wait here
+  const photoQueueRef = useRef<LocalFileRecord[]>([]);
+  const [photoBatch, setPhotoBatch] = useState<{ part: number; parts: number; total: number } | null>(null);
 
   useEffect(() => {
     setSavedStyles(loadSavedStyles());
@@ -366,6 +375,8 @@ export function FileOrganizerWorkspace() {
 
   const resetOrganizer = () => {
     photoModeRef.current = false;
+    photoQueueRef.current = [];
+    setPhotoBatch(null);
     setPhotoRun(false);
     setStage("select");
     setRecords([]);
@@ -421,11 +432,19 @@ export function FileOrganizerWorkspace() {
 
   /** Flags old files and exact copies, then shows the scan. */
   const finishScan = async (scanned: LocalFileRecord[], hitLimit: boolean) => {
+    const cap = fileCap(photoModeRef.current);
     setScanLimitNote(
       hitLimit
-        ? `This folder is big, so we scanned the first ${MAX_FILES.toLocaleString()} files. Organize this batch, then run it again for the rest.`
+        ? `That's a lot of files, so we took the first ${cap.toLocaleString()}. Sort these, then run it again for the rest.`
         : "",
     );
+    // Sort My Photos: up to PHOTO_BATCH photos per run, the rest wait for "Sort Next"
+    if (photoModeRef.current && scanned.length > PHOTO_BATCH) {
+      const total = scanned.length;
+      photoQueueRef.current = scanned.slice(PHOTO_BATCH);
+      scanned = scanned.slice(0, PHOTO_BATCH);
+      setPhotoBatch({ part: 1, parts: Math.ceil(total / PHOTO_BATCH), total });
+    }
     const now = new Date();
     for (const r of scanned) r.meta.isOld = isOldFile(r.meta.lastModified, now);
 
@@ -526,6 +545,32 @@ export function FileOrganizerWorkspace() {
     setStage("review");
   };
 
+  /** "Sort Next 500": the next batch of the photos the user already picked. */
+  const sortNextPhotos = async () => {
+    const queue = photoQueueRef.current;
+    if (queue.length === 0) return;
+    const next = queue.slice(0, PHOTO_BATCH);
+    photoQueueRef.current = queue.slice(PHOTO_BATCH);
+    const part = (photoBatch?.part ?? 1) + 1;
+    setPhotoBatch((b) => (b ? { ...b, part } : b));
+    // Fresh screen for this batch; the picked folder (if any) stays connected
+    setOperations([]);
+    setPlanSummary("");
+    setAppliedEntries([]);
+    setAppliedRunFolder("");
+    setAppliedSummaryMessage("");
+    setUndoState("idle");
+    setErrorMessage("");
+    for (const r of next) {
+      r.meta.duplicateOfPath = undefined;
+      r.meta.similarToPath = undefined;
+    }
+    photoModeRef.current = true;
+    setStage("select");
+    setScanProgress(`Getting the next ${next.length} photos ready...`);
+    await finishScan(next, false);
+  };
+
   /** One tap: pick photos, then everything else happens automatically. */
   const startPhotoSort = () => {
     resetOrganizer();
@@ -584,7 +629,8 @@ export function FileOrganizerWorkspace() {
       setErrorMessage("We could not find any files to organize there.");
       return;
     }
-    const arr = all.slice(0, MAX_FILES);
+    const cap = fileCap(photoModeRef.current);
+    const arr = all.slice(0, cap);
 
     setErrorMessage("");
     setScanProgress(`Reading ${arr.length} files...`);
@@ -613,7 +659,7 @@ export function FileOrganizerWorkspace() {
 
     setRootDirHandle(null);
     setFolderLabel(inferredFolder);
-    await finishScan(nextRecords, all.length > MAX_FILES);
+    await finishScan(nextRecords, all.length > cap);
   };
 
   // Scan recursively via File System Access API (enables direct in-place folder & file changes!)
@@ -642,7 +688,7 @@ export function FileOrganizerWorkspace() {
           };
           for await (const entry of iterable.values()) {
             if (isSkippedPath(entry.name)) continue;
-            if (scanned.length >= MAX_FILES) {
+            if (scanned.length >= fileCap(photoModeRef.current)) {
               hitLimit = true;
               return;
             }
@@ -852,8 +898,12 @@ export function FileOrganizerWorkspace() {
       for (const op of aiOps) {
         const rec = byId.get(op.fileId);
         if (!rec) continue;
+        const aiName = cleanFileName(op.newFileName, rec.meta.name);
+        const keptName = keepOriginalPhotoName(aiName, rec.meta.name);
         merged.push({
           ...op,
+          newFileName: keptName,
+          wasRenamed: keptName !== rec.meta.name,
           approved: true,
           tag: rec.meta.isOld ? "archive" : "normal",
         });
@@ -1066,73 +1116,108 @@ export function FileOrganizerWorkspace() {
     );
   };
 
-  // Universal Download Organized Folders (.zip) — works in every browser & iframe!
+  /** Name for what we save: "Your-photos-part-2-of-3" */
+  const saveBaseName = () => {
+    const base =
+      (folderLabel || "Organized-Files")
+        .replace(/[^a-zA-Z0-9_-]+/g, "-")
+        .replace(/^-|-$/g, "") || "Organized-Files";
+    return photoBatch && photoBatch.parts > 1
+      ? `${base}-part-${photoBatch.part}-of-${photoBatch.parts}`
+      : base;
+  };
+
+  const summaryText = (ops: FileOrganizationOperation[]) =>
+    [
+      `Prospers Solutions — Organized Folder Summary`,
+      `Date: ${new Date().toLocaleString()}`,
+      `Total Files Organized: ${ops.length}`,
+      `Folders Created: ${new Set(ops.map((o) => o.targetFolder)).size}`,
+      `Your original files were not changed.`,
+      ``,
+      `File Mapping (Before -> After):`,
+      ...ops.map(
+        (o) =>
+          `- ${o.originalPath}  -->  ${o.targetFolder}/${o.newFileName} (${o.reason})`,
+      ),
+    ].join("\n");
+
+  // ONE TAP Download. Phone app: straight into Documents/Prospers, folders and all.
+  // Browsers: ZIP download(s), split automatically if it's too big for this device's memory.
   const handleDownloadOrganizedZip = async () => {
     const { ops, byId } = finalApprovedOps();
     if (ops.length === 0 || isBuildingZip) return;
-
-    // A ZIP is built in memory: phones run out far sooner than computers
-    const totalBytes = ops.reduce((sum, op) => sum + (byId.get(op.fileId)?.file.size ?? 0), 0);
-    const limit = isPhoneApp() ? 400 * 1024 * 1024 : 1536 * 1024 * 1024;
-    if (totalBytes > limit) {
-      setErrorMessage(
-        `That's ${formatBytes(totalBytes)}, too much to save as one ZIP on this device. ` +
-          (rootDirHandle
-            ? 'Use "Organize Inside My Folder" instead, or '
-            : "Please ") +
-          `pick fewer at a time (for example, one year of photos), then run it again. Nothing was changed.`,
-      );
-      return;
-    }
-
     setIsBuildingZip(true);
     setErrorMessage("");
+    const baseName = saveBaseName();
+    const leftAfter = photoQueueRef.current.length;
+    const nextNote =
+      leftAfter > 0 ? ` ${leftAfter.toLocaleString()} more photos are waiting: tap "Sort Next" below.` : "";
 
     try {
-      const zip = new JSZip();
-      for (const op of ops) {
-        zip.file(
-          `${op.targetFolder}/${op.newFileName}`,
-          byId.get(op.fileId)!.file,
-        );
+      // Phone app: write each file into its folder. No ZIP, no Share menu.
+      if (isPhoneApp()) {
+        let saved = 0;
+        try {
+          for (const op of ops) {
+            await writeToPhone(`${baseName}/${op.targetFolder}/${op.newFileName}`, byId.get(op.fileId)!.file);
+            saved++;
+            if (saved % 10 === 0) setApplyProgressCount(saved);
+          }
+          await writeToPhone(`${baseName}/_Organization_Summary.txt`, new Blob([summaryText(ops)], { type: "text/plain" }));
+          setAppliedEntries([]);
+          setAppliedRunFolder("");
+          setAppliedSummaryMessage(
+            `Saved ${ops.length} files to Documents › ${PHONE_SAVE_FOLDER} › ${baseName}. Your original files were not changed.${nextNote}`,
+          );
+          setStage("done");
+          return;
+        } catch (err) {
+          if (saved > 0) {
+            throw new Error(
+              `Saved ${saved} of ${ops.length} files to Documents › ${PHONE_SAVE_FOLDER} › ${baseName}, then the phone stopped us (it may be full). Nothing was deleted.`,
+            );
+          }
+          console.warn("Direct save refused, using the Share menu instead:", err);
+          // Older phones: fall through to a ZIP + Share menu
+        }
       }
 
-      const manifestLines = [
-        `Prospers Solutions — Organized Folder Summary`,
-        `Date: ${new Date().toLocaleString()}`,
-        `Total Files Organized: ${ops.length}`,
-        `Folders Created: ${new Set(ops.map((o) => o.targetFolder)).size}`,
-        `Your original files were not changed.`,
-        ``,
-        `File Mapping (Before -> After):`,
-        ...ops.map(
-          (o) =>
-            `- ${o.originalPath}  -->  ${o.targetFolder}/${o.newFileName} (${o.reason})`,
-        ),
-      ];
-      zip.file("_Organization_Summary.txt", manifestLines.join("\n"));
-
-      const blob = await zip.generateAsync({ type: "blob" });
-      const safeName =
-        (folderLabel || "Organized-Files")
-          .replace(/[^a-zA-Z0-9_-]+/g, "-")
-          .replace(/^-|-$/g, "") || "Organized-Files";
-      await triggerDownload(blob, `${safeName}-Prospers.zip`);
+      const limit = isSmallDevice() ? 400 * 1024 * 1024 : 1536 * 1024 * 1024;
+      const parts = splitBySize(ops, (op) => byId.get(op.fileId)?.file.size ?? 0, limit);
+      for (let i = 0; i < parts.length; i++) {
+        const zip = new JSZip();
+        // Photos and videos are already squeezed: storing them as-is is much faster
+        for (const op of parts[i]) {
+          zip.file(`${op.targetFolder}/${op.newFileName}`, byId.get(op.fileId)!.file, {
+            compression: "STORE",
+          });
+        }
+        zip.file("_Organization_Summary.txt", summaryText(parts[i]), { compression: "DEFLATE" });
+        const blob = await zip.generateAsync({ type: "blob" });
+        const name =
+          parts.length > 1 ? `${baseName}-${i + 1}-of-${parts.length}-Prospers.zip` : `${baseName}-Prospers.zip`;
+        await triggerDownload(blob, name);
+        // Give the browser a moment between downloads
+        if (i < parts.length - 1) await new Promise((r) => setTimeout(r, 800));
+      }
 
       setAppliedEntries([]);
       setAppliedRunFolder("");
       setAppliedSummaryMessage(
-        `Downloaded "${safeName}-Prospers.zip" with ${ops.length} organized files. Your original files were not changed.`,
+        (parts.length > 1
+          ? `Downloaded ${ops.length} organized files in ${parts.length} parts (too big for one download on this device).`
+          : `Downloaded ${ops.length} organized files.`) +
+          ` Your original files were not changed.${nextNote}`,
       );
       setStage("done");
     } catch (err) {
       setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : "Unable to package the organized ZIP archive.",
+        err instanceof Error ? err.message : "We couldn't save your files. Please try again.",
       );
     } finally {
       setIsBuildingZip(false);
+      setApplyProgressCount(0);
     }
   };
 
@@ -1268,10 +1353,11 @@ export function FileOrganizerWorkspace() {
                   Sort My Photos
                 </h2>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  One tap: puts your photos in order by the date they were
-                  taken, in year and month folders, and sets aside copies and
-                  look-alikes. Nothing is deleted, and your photos never leave
-                  this device.
+                  One tap: pick your photos (Select All works too). They go in
+                  order by the date they were taken, in year and month folders,
+                  keep their original name (like IMG_4021), and copies and
+                  look-alikes are set aside. Up to {PHOTO_BATCH} at a time.
+                  Nothing is deleted, and your photos never leave this device.
                 </p>
               </div>
               <button
@@ -1861,9 +1947,16 @@ export function FileOrganizerWorkspace() {
                 </div>
                 <h2 className="text-2xl font-bold text-slate-900">
                   {photoRun
-                    ? "Your photos are sorted. Save them below."
+                    ? "Your photos are sorted. Tap Download to save them."
                     : "Review & Save Your Organized Folders"}
                 </h2>
+                {photoRun && photoBatch && (
+                  <p className="text-sm font-bold text-blue-700 tabular-nums">
+                    Photos {((photoBatch.part - 1) * PHOTO_BATCH + 1).toLocaleString()}–
+                    {Math.min(photoBatch.part * PHOTO_BATCH, photoBatch.total).toLocaleString()} of{" "}
+                    {photoBatch.total.toLocaleString()} · Part {photoBatch.part} of {photoBatch.parts}
+                  </p>
+                )}
                 <p className="text-sm text-slate-600 leading-relaxed">
                   {planSummary}
                 </p>
@@ -1881,10 +1974,14 @@ export function FileOrganizerWorkspace() {
                   ) : (
                     <Download className="w-4 h-4" />
                   )}
-                  <span>
+                  <span className="tabular-nums">
                     {isBuildingZip
-                      ? "Packaging ZIP..."
-                      : "Download Organized Folders (.zip)"}
+                      ? applyProgressCount > 0
+                        ? `Saving... ${applyProgressCount} of ${approvedCount}`
+                        : "Saving..."
+                      : photoRun
+                        ? `Download ${approvedCount} ${approvedCount === 1 ? "Photo" : "Photos"}`
+                        : "Download My Organized Files"}
                   </span>
                 </button>
 
@@ -1900,6 +1997,7 @@ export function FileOrganizerWorkspace() {
                   </button>
                 )}
 
+                {!photoRun && (
                 <button
                   type="button"
                   onClick={handleDownloadScripts}
@@ -1910,10 +2008,11 @@ export function FileOrganizerWorkspace() {
                   <Download className="w-4 h-4" />
                   <span>Get Organize &amp; Undo Files</span>
                 </button>
+                )}
               </div>
             </div>
 
-            {rootDirHandle && (
+            {rootDirHandle && !photoRun && (
               <label className="flex items-center gap-2.5 text-xs text-slate-700 cursor-pointer">
                 <input
                   type="checkbox"
@@ -1928,6 +2027,45 @@ export function FileOrganizerWorkspace() {
                 </span>
               </label>
             )}
+
+            {/* SELECT ALL: one tap picks every file in this view (photos: up to 500 per run) */}
+            {(() => {
+              const inView = filteredOperations;
+              const allOn = inView.length > 0 && inView.every((o) => o.approved);
+              const setAll = (on: boolean) => {
+                const ids = new Set(inView.map((o) => o.fileId));
+                setOperations((prev) => {
+                  let budget = photoRun ? PHOTO_BATCH - prev.filter((o) => o.approved && !ids.has(o.fileId)).length : Infinity;
+                  return prev.map((o) => {
+                    if (!ids.has(o.fileId)) return o;
+                    if (!on) return { ...o, approved: false };
+                    if (budget <= 0) return { ...o, approved: false };
+                    budget--;
+                    return { ...o, approved: true };
+                  });
+                });
+              };
+              return (
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setAll(!allOn)}
+                    className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold rounded-xl border transition-colors cursor-pointer ${
+                      allOn
+                        ? "bg-blue-600 text-white border-blue-600 hover:bg-blue-700"
+                        : "bg-white text-slate-900 border-slate-300 hover:bg-slate-50"
+                    }`}
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>{allOn ? "All Selected · Tap to Clear" : `Select All (${Math.min(inView.length, photoRun ? PHOTO_BATCH : inView.length)})`}</span>
+                  </button>
+                  <span className="text-sm font-bold text-slate-700 tabular-nums">
+                    {approvedCount.toLocaleString()} selected
+                    {photoRun ? ` · up to ${PHOTO_BATCH} at a time` : ""}
+                  </span>
+                </div>
+              );
+            })()}
 
             {/* Category Folder Filter Bar */}
             <div className="flex flex-wrap items-center gap-1.5">
@@ -1979,6 +2117,10 @@ export function FileOrganizerWorkspace() {
                           checked={op.approved}
                           onChange={(e) => {
                             const checked = e.target.checked;
+                            if (checked && photoRun && approvedCount >= PHOTO_BATCH) {
+                              setErrorMessage(`You can save up to ${PHOTO_BATCH} photos at a time. Clear one first.`);
+                              return;
+                            }
                             setOperations((prev) =>
                               prev.map((item) =>
                                 item.fileId === op.fileId
@@ -1987,7 +2129,8 @@ export function FileOrganizerWorkspace() {
                               ),
                             );
                           }}
-                          className="w-4 h-4 rounded border-slate-300 text-blue-600"
+                          aria-label={`Include ${op.originalPath}`}
+                          className="w-5 h-5 rounded border-slate-300 text-blue-600 accent-blue-600"
                         />
                       </td>
                       <td className="py-3 px-4 font-mono text-xs text-slate-600 sm:max-w-[220px] sm:truncate">
@@ -2021,7 +2164,7 @@ export function FileOrganizerWorkspace() {
                               ),
                             );
                           }}
-                          className="w-full min-w-[180px] px-2.5 py-1 text-xs font-mono bg-white border border-slate-200 rounded-md text-slate-900 focus:outline-none focus:border-blue-600"
+                          className="w-full min-w-[300px] px-2.5 py-1 text-xs font-mono bg-white border border-slate-200 rounded-md text-slate-900 focus:outline-none focus:border-blue-600"
                         />
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-500 hidden sm:table-cell">
@@ -2094,12 +2237,25 @@ export function FileOrganizerWorkspace() {
           </div>
           <div className="space-y-2">
             <h2 className="text-2xl font-bold text-slate-900">
-              Folders Organized &amp; Ready
+              {photoRun ? "Saved!" : "Folders Organized & Ready"}
             </h2>
             <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
               {appliedSummaryMessage}
             </p>
           </div>
+          {photoRun && photoQueueRef.current.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void sortNextPhotos()}
+              className="inline-flex items-center justify-center gap-2 w-full sm:w-auto px-8 py-4 text-base font-bold text-white bg-blue-600 rounded-2xl hover:bg-blue-700 cursor-pointer"
+            >
+              <Images className="w-5 h-5" />
+              <span className="tabular-nums">
+                Sort Next {Math.min(PHOTO_BATCH, photoQueueRef.current.length)} Photos
+                {photoBatch ? ` (Part ${photoBatch.part + 1} of ${photoBatch.parts})` : ""}
+              </span>
+            </button>
+          )}
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
             {appliedRunFolder && undoState !== "done" && (
               <button
@@ -2131,7 +2287,7 @@ export function FileOrganizerWorkspace() {
               className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-blue-600 rounded-xl hover:bg-blue-700 cursor-pointer"
             >
               <Check className="w-4 h-4" />
-              <span>Organize Another Folder</span>
+              <span>{photoRun ? "Sort Different Photos" : "Organize Another Folder"}</span>
             </button>
           </div>
         </section>

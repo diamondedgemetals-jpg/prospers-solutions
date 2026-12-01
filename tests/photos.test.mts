@@ -57,7 +57,7 @@ const plan = photoPlan([
 ] as any);
 const op = Object.fromEntries(plan.operations.map((o) => [o.fileId, o]));
 assert.equal(op['1'].targetFolder, 'Photos/2023/07 - July');
-assert.equal(op['1'].newFileName, '2023-07-04 18.22 Photo.jpg');
+assert.equal(op['1'].newFileName, '2023-07-04 18.22 Photo (IMG_4021).jpg');
 assert.equal(op['1'].reason, 'Taken July 4, 2023');
 assert.equal(op['2'].newFileName, '2023-07-04 - Beach Party.jpg');
 assert.equal(op['3'].targetFolder, 'Review Duplicates');
@@ -81,3 +81,14 @@ assert.ok(isCryptic('IMG-20080315-WA0007.jpg'));
 assert.ok(isCryptic('VID-20240101-WA0003.mp4'));
 assert.ok(!isCryptic('Beach Party.jpg'));
 console.log('WHATSAPP NAME TESTS PASSED');
+
+// Original camera name is kept inside the new name
+import { keepOriginalPhotoName } from '../src/lib/photoPlanner.ts';
+assert.equal(keepOriginalPhotoName('Photo 2024-03-12.jpg', 'IMG_4021 (1).jpg'), 'Photo 2024-03-12 (IMG_4021).jpg');
+assert.equal(keepOriginalPhotoName('2024-03-12 - Beach Party.jpg', 'Beach_Party.jpg'), '2024-03-12 - Beach Party.jpg');
+assert.equal(keepOriginalPhotoName('IMG_4021.jpg', 'IMG_4021.jpg'), 'IMG_4021.jpg');
+assert.equal(keepOriginalPhotoName('Report.pdf', 'scan_01.pdf'), 'Report.pdf', 'not a photo: unchanged');
+assert.equal(keepOriginalPhotoName('Video 2024-01-01.mp4', 'VID_20240101_120000.mp4'), 'Video 2024-01-01 (VID_20240101_120000).mp4');
+const longName = keepOriginalPhotoName('Photo.jpg', 'A'.repeat(80) + '.jpg');
+assert.equal(longName, `Photo (${'A'.repeat(40)}).jpg`, 'long originals are clipped to 40 characters');
+console.log('ORIGINAL NAME TESTS PASSED');

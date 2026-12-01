@@ -42,8 +42,8 @@ const files = [
 ];
 const plan = offlinePlan(files);
 const byId = Object.fromEntries(plan.operations.map((o) => [o.fileId, o]));
-assert.equal(byId.a.targetFolder, 'Photos'); assert.equal(byId.a.newFileName, 'Photo 2024-03-12.JPG');
-assert.equal(byId.b.newFileName, 'Photo 2025-06-01.jpg');
+assert.equal(byId.a.targetFolder, 'Photos'); assert.equal(byId.a.newFileName, 'Photo 2024-03-12 (IMG_20240312_101500).JPG');
+assert.equal(byId.b.newFileName, 'Photo 2025-06-01 (IMG_4021).jpg');
 assert.equal(byId.c.newFileName, 'Report final.docx'); assert.equal(byId.c.targetFolder, 'Documents');
 assert.equal(byId.d.targetFolder, 'Installers');
 assert.equal(byId.e.targetFolder, 'Old Files/Documents');

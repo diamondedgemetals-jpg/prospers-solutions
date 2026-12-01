@@ -9,7 +9,7 @@ import type {
   ScannedFileMeta,
 } from '../types/files';
 import { cleanFileName } from './organizerSafety';
-import { monthFolder, readableDate } from './photoPlanner';
+import { keepOriginalPhotoName, monthFolder, readableDate } from './photoPlanner';
 
 // ---------- Kinds of files ----------
 
@@ -88,7 +88,7 @@ export const OFFLINE_QUESTIONS: ClarifyingQuestion[] = [
   {
     id: 'q2',
     question: 'Should we tidy up messy file names?',
-    whyItMatters: 'Names like "IMG_4021 (1).jpg" become "Photo 2024-03-12.jpg".',
+    whyItMatters: 'Names like "IMG_4021 (1).jpg" become "Photo 2024-03-12 (IMG_4021).jpg", so the original name is still there.',
     suggestedOptions: ['Yes, tidy them up', 'No, keep names as they are'],
   },
   {
@@ -235,7 +235,8 @@ export function offlinePlan(files: ScannedFileMeta[], choices: OfflineChoices = 
       stem = `${date} - ${stem}`;
       renameNote = renameNote ? `${renameNote}, date added` : 'date added';
     }
-    const newFileName = cleanFileName(stem + f.name.slice(originalStem.length), f.name);
+    // Photos keep their original camera name inside the new one: "Photo 2024-03-12 (IMG_4021).jpg"
+    const newFileName = keepOriginalPhotoName(cleanFileName(stem + f.name.slice(originalStem.length), f.name), f.name);
 
     folders.set(folder, (folders.get(folder) ?? 0) + 1);
     operations.push({

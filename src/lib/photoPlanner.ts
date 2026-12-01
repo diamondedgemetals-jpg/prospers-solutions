@@ -12,6 +12,7 @@
 import type { FileOrganizationPlanResponse, ScannedFileMeta } from '../types/files';
 import { cleanFileName } from './organizerSafety';
 import { isCryptic, kindOf, tidyStem } from './offlinePlanner';
+import { PHOTO_EXTS, VIDEO_EXTS } from './photoTools';
 
 export const DUPLICATES_FOLDER = 'Review Duplicates';
 export const SIMILAR_FOLDER = 'Review Similar';
@@ -42,6 +43,32 @@ function stemOf(name: string): string {
   return dot > 0 ? name.slice(0, dot) : name;
 }
 
+/** Longest piece of the original name we clip into the new one */
+const ORIGINAL_NAME_CLIP = 40;
+
+const lettersOnly = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+/**
+ * Photos and videos keep their original camera name inside the new name, so the user can
+ * always find the original: "IMG_4021.jpg" -> "2024-03-12 14.32 Photo (IMG_4021).jpg".
+ * Names that already contain the original (e.g. "2024-03-12 - Beach Party.jpg") are left alone.
+ */
+export function keepOriginalPhotoName(newFileName: string, originalName: string): string {
+  const ext = originalName.slice(stemOf(originalName).length).replace('.', '').toLowerCase();
+  if (!PHOTO_EXTS.has(ext) && !VIDEO_EXTS.has(ext)) return newFileName;
+  if (newFileName === originalName) return newFileName;
+  // "IMG_4021 (1)" / "IMG_4021 - Copy" -> "IMG_4021"
+  const original = stemOf(originalName)
+    .replace(/(\s*-\s*copy(\s*\(\d+\))?)+$/i, '')
+    .replace(/(\s*\(\d+\))+$/, '')
+    .trim()
+    .slice(0, ORIGINAL_NAME_CLIP)
+    .trim();
+  const newStem = stemOf(newFileName);
+  if (!original || lettersOnly(newStem).includes(lettersOnly(original))) return newFileName;
+  return cleanFileName(`${newStem} (${original})${newFileName.slice(newStem.length)}`, originalName);
+}
+
 function photoName(f: ScannedFileMeta, label: string): string {
   const p = parts(f.takenDate);
   const originalStem = stemOf(f.name);
@@ -49,13 +76,13 @@ function photoName(f: ScannedFileMeta, label: string): string {
   if (!p) return f.name;
   let stem: string;
   if (isCryptic(f.name)) {
-    // "IMG_4021" says nothing: use date + time + kind, e.g. "2024-03-12 14.32 Photo"
+    // "IMG_4021" says nothing: use date + time + kind, e.g. "2024-03-12 14.32 Photo (IMG_4021)"
     stem = [p.date, p.time, label].filter(Boolean).join(' ');
   } else {
     const tidy = tidyStem(originalStem);
     stem = tidy.startsWith(p.date) ? tidy : `${p.date} - ${tidy}`;
   }
-  return cleanFileName(stem + ext, f.name);
+  return keepOriginalPhotoName(cleanFileName(stem + ext, f.name), f.name);
 }
 
 function dateReason(f: ScannedFileMeta): string {

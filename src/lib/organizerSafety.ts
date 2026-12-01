@@ -296,3 +296,26 @@ export function storeSavedStyles(styles: FilingStyle[]): boolean {
     return false;
   }
 }
+
+/**
+ * Split files into parts no bigger than `limit` bytes each, keeping their order.
+ * Used so a big batch of photos saves as a few downloads instead of failing.
+ * A single file bigger than the limit gets a part of its own.
+ */
+export function splitBySize<T>(items: T[], sizeOf: (item: T) => number, limit: number): T[][] {
+  const parts: T[][] = [];
+  let current: T[] = [];
+  let currentBytes = 0;
+  for (const item of items) {
+    const size = sizeOf(item);
+    if (current.length > 0 && currentBytes + size > limit) {
+      parts.push(current);
+      current = [];
+      currentBytes = 0;
+    }
+    current.push(item);
+    currentBytes += size;
+  }
+  if (current.length > 0) parts.push(current);
+  return parts;
+}

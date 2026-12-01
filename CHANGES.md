@@ -1,3 +1,19 @@
+# Photo batches, original names, one-tap saving, bold text (Nov 30, 2026) · App 1.4
+
+- **Original name kept:** photos and videos keep their camera name inside the new name, so nothing is lost: `IMG_4021.jpg` becomes `2024-03-12 14.32 Photo (IMG_4021).jpg`. Works in Sort My Photos, offline sorting and AI sorting. Very long original names are clipped to 40 letters. Names that already contain the original (like `2024-03-12 - Beach Party.jpg`) are left alone.
+- **Select All, up to 500 at a time:** pick a whole gallery (up to 20,000 photos). The app sorts the first 500, shows "Photos 1–500 of 1,203 · Part 1 of 3", and a big **Sort Next 500 Photos** button after each save. One **Select All / Tap to Clear** button on the review screen; it never goes past 500.
+- **One-tap Download:** one button ("Download 500 Photos"). No extra boxes:
+  - Phone app: photos are saved straight into **Documents › Prospers**, in their year and month folders. No ZIP and no Share menu. Older phones (Android 10 and below) fall back to the Share menu.
+  - Browsers: one ZIP download. If it's too big for the device's memory, it is split into a few downloads automatically instead of showing an error.
+  - Photos are stored in the ZIP as-is (they're already compressed), so saving is much faster.
+  - The photo screen no longer shows the "Organize & Undo Files" button or the "remove old copies" box.
+  - Research reports now download as a plain `.txt`, which opens on every phone.
+- **Bold text:** all writing on the dashboard is bold. Placeholder hints stay lighter.
+- **Tested:** all tests pass (new ones for names and splitting). A real browser sorted and downloaded 1,203 test photos in 3 parts (about 3 seconds per 500).
+- **Known limits:** copies are only found inside the same batch of 500, not across batches. The phone-app save to Documents was not run on a real phone here: test once on your Android before release.
+
+---
+
 # Offline Mode (Nov 25, 2026)
 
 - **Works without internet:** if the server can't be reached (no internet, server asleep, AI busy), the File Organizer switches to built-in rules on the device. It shows a clear note: "Working offline... names will be simpler."

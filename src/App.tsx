@@ -594,8 +594,9 @@ export default function App() {
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '')
       .slice(0, 50);
-    const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
-    saveFile(blob, `${safeSlug || 'prospers-report'}.md`).catch((err) => {
+    // .txt opens on every phone and computer with one tap (.md needs special apps)
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    saveFile(blob, `${safeSlug || 'prospers-report'}.txt`).catch((err) => {
       console.error('Could not save report:', err);
     });
   };
@@ -639,7 +640,7 @@ export default function App() {
   const enabledQuestionCount = subQuestions.filter((q) => q.enabled).length;
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+    <div className="app-bold min-h-screen flex flex-col bg-slate-50 text-slate-900">
       {/* Strict 3-Zone Top Bar Contract (hidden when printing PDF) */}
       <header className="sticky top-0 z-20 bg-white border-b border-slate-200 px-6 py-3.5 print:hidden">
         <div className="max-w-[1200px] mx-auto flex items-center justify-between gap-8">

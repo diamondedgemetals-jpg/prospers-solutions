@@ -1,11 +1,14 @@
-// Save a file the user asked for (organized ZIP, undo files, research report).
-// In a browser: a normal download. In the Android app: phones can't "download" from inside
-// an app, so we save it to the app's storage and open the Share sheet, where the user can
-// pick Files / Drive / Gmail / etc.
+// Save a file the user asked for (organized photos, ZIP, undo files, research report). ONE TAP:
+// - In a browser: a normal download, no questions asked.
+// - In the Android app: saved straight into the phone's Documents/Prospers folder. Only if the
+//   phone refuses (older Android), we fall back to the Share menu so the user can still save it.
 
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+
+/** Folder inside the phone's Documents where the app saves things */
+export const PHONE_SAVE_FOLDER = 'Prospers';
 
 function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -27,8 +30,36 @@ export function isPhoneApp(): boolean {
   }
 }
 
-export async function saveFile(blob: Blob, fileName: string): Promise<void> {
+/** Phones and tablets have far less memory than computers for building a ZIP */
+export function isSmallDevice(): boolean {
+  if (isPhoneApp()) return true;
+  if (typeof navigator === 'undefined') return false;
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); // iPad pretending to be a Mac
+}
+
+/** Phone app only: write one file into Documents/Prospers/<path>. Throws if the phone refuses. */
+export async function writeToPhone(path: string, blob: Blob): Promise<void> {
+  await Filesystem.writeFile({
+    path: `${PHONE_SAVE_FOLDER}/${path}`,
+    data: await blobToBase64(blob),
+    directory: Directory.Documents,
+    recursive: true,
+  });
+}
+
+/**
+ * Save one file. Returns a plain-English note of where it went on the phone app
+ * (e.g. "Documents › Prospers"), or "" for a normal browser download.
+ */
+export async function saveFile(blob: Blob, fileName: string): Promise<string> {
   if (isPhoneApp()) {
+    try {
+      await writeToPhone(fileName, blob);
+      return `Documents › ${PHONE_SAVE_FOLDER}`;
+    } catch {
+      // Older phones: fall back to the Share menu (Files / Drive / Gmail...)
+    }
     const written = await Filesystem.writeFile({
       path: fileName,
       data: await blobToBase64(blob),
@@ -41,7 +72,7 @@ export async function saveFile(blob: Blob, fileName: string): Promise<void> {
       const msg = err instanceof Error ? err.message : String(err);
       if (!/cancel/i.test(msg)) throw new Error(`Could not open the Save menu: ${msg}`);
     }
-    return;
+    return '';
   }
 
   const url = URL.createObjectURL(blob);
@@ -51,5 +82,6 @@ export async function saveFile(blob: Blob, fileName: string): Promise<void> {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  return '';
 }
