@@ -14,3 +14,4 @@ Needs Python with `playwright pillow piexif python-docx openpyxl`, Google Chrome
     npm run build && npx vite preview --port 4173 &
     python3 tests/e2e/make_data.py      # builds the test folders in /tmp/pt/data
     python3 tests/e2e/mock_users.py     # or: mock_users.py 1 3 5
+    python3 tests/e2e/new_paths.py      # save into a chosen folder, photo parts, folder drops, cancel, undo

@@ -176,3 +176,16 @@ w(f'{u}/font.ttf', os.urandom(2000))
 w(f'{u}/disk image.iso', os.urandom(8000))
 w(f'{u}/desktop.ini', b'junk')
 print('built 4 and 5')
+
+# ---------- 520 small photos (two parts of Sort My Photos) ----------
+u = f'{BASE}/u6-Many'
+os.makedirs(u, exist_ok=True)
+for i in range(520):
+    r = random.Random(1000 + i)
+    im = Image.new('RGB', (48, 36), tuple(r.randrange(256) for _ in range(3)))
+    for _ in range(6):
+        im.putpixel((r.randrange(48), r.randrange(36)), tuple(r.randrange(256) for _ in range(3)))
+    stamp = f'2023:{1 + (i // 28) % 12:02d}:{1 + i % 28:02d} 10:{i % 60:02d}:00'.encode()
+    b = io.BytesIO(); im.save(b, 'JPEG', quality=90, exif=piexif.dump({'Exif': {piexif.ExifIFD.DateTimeOriginal: stamp}}))
+    w(f'{u}/IMG_{5000 + i}.jpg', b.getvalue())
+print('built 6')

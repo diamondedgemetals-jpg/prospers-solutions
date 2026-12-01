@@ -176,7 +176,7 @@ def user1(b):
     pg.route('**/api/files/organize', organize)
     pg.route('**/api/files/peek', lambda r: r.fulfill(json={'titles': []}))
     go_organizer(pg)
-    pg.get_by_role('button', name='Select Folder from Device').click()
+    pg.get_by_role('button', name='Pick a Folder').click()
     pg.get_by_text('Run First Assessment').wait_for(timeout=20000)
     answer_and_organize(pg)
     shown = board(pg)
@@ -221,6 +221,7 @@ def user2(b):
     inputs = inventory(root)
     pg = b.new_page(viewport={'width': 1300, 'height': 2200}, accept_downloads=True)
     pg.on('pageerror', lambda e: print('PAGE ERROR', e))
+    pg.add_init_script(save_picker_only())
     go_organizer(pg)
     pg.locator('input[type=file]').nth(0).set_input_files(root)
     pg.get_by_text('Private Mode:').wait_for(timeout=20000)
@@ -243,12 +244,20 @@ def user2(b):
     pg.get_by_role('button', name=re.compile('Leave out logo')).click()  # skip one file
     after = board(pg)
     pg.screenshot(path='/tmp/pt/u2-review.png', full_page=True)
-    with pg.expect_download() as d:
-        pg.get_by_role('button', name='Save Everything').click()
+    bar = pg.locator('div.fixed.bottom-0').inner_text().replace('\n', ' | ')
+    pg.get_by_role('button', name='Save Everything').click()
     pg.get_by_text('Where are my files?').wait_for(timeout=20000)
-    z = zipfile.ZipFile(io.BytesIO(open(d.value.path(), 'rb').read()))
-    outs = [(n, hashlib.sha256(z.read(n)).hexdigest()) for n in z.namelist() if not n.endswith('/')]
+    steps = pg.locator('div:has(> p:text-is("Where are my files?")) ol').inner_text().replace('\n', ' ')
+    tree = opfs_tree(pg, 'SaveHere')
+    calls = pg.evaluate('window.__pickerCalls')
     pg.close()
+    print('[user 2] save bar said:', bar)
+    print('[user 2] "where to save" window opened:', len(calls), 'time(s)', calls)
+    print('[user 2] where-are-my-files:', steps)
+    keep = [t for t in tree if not t[0].startswith('_Organized_by_Prospers')]
+    print('[user 2] file already in the chosen folder:', keep)
+    if keep != [('my old note.txt', hashlib.sha256(b'keep me').hexdigest())]: RESULTS['user2-existing'] = ['existing file changed']
+    outs = [(p.split('/', 1)[1], h) for p, h in tree if p.startswith('_Organized_by_Prospers') and '/_Undo/' not in p]
 
     def expect(rel, out):
         folder, name = out.rsplit('/', 1) if '/' in out else ('', out)
@@ -264,7 +273,7 @@ def user2(b):
         if rel in ('invoices/2021/invoice.pdf', 'customers.xlsx', 'staff handbook.docx'):
             return None if folder.startswith('Old Files') else 'old file should be in Old Files'
         return None
-    verify('Mock user 2 - business folder, Private Mode, moved/renamed/skipped files, download', inputs, outs,
+    verify('Mock user 2 - business folder, Private Mode, moved/renamed/skipped files, saved into a folder they chose', inputs, outs,
            left_out={'logo.svg'}, expect=expect)
 
 
@@ -321,10 +330,31 @@ def user3(b):
     verify('Mock user 3 - phone, Sort My Photos, Save', inputs, outs, expect=expect)
 
 
+SAVE_PICKER = """
+    window.__pickerCalls = [];
+    window.__saveHere = async () => {
+      const root = await navigator.storage.getDirectory();
+      const d = await root.getDirectoryHandle('SaveHere', {create: true});
+      const f = await d.getFileHandle('my old note.txt', {create: true});
+      if ((await f.getFile()).size === 0) { const w = await f.createWritable(); await w.write('keep me'); await w.close(); }
+      return d;
+    };
+    window.__wipeSaveHere = (async () => { const root = await navigator.storage.getDirectory();
+      try { await root.removeEntry('SaveHere', {recursive: true}); } catch {} })();
+"""
+
+
+def save_picker_only():
+    return SAVE_PICKER + """
+    window.showDirectoryPicker = async (o) => { window.__pickerCalls.push(o || {}); await window.__wipeSaveHere; return window.__saveHere(); };"""
+
+
 def opfs_loader(root, top):
     files = {i['rel']: base64.b64encode(open(f'{root}/{i["rel"]}', 'rb').read()).decode() for i in inventory(root)}
-    return """
-    window.showDirectoryPicker = async () => {
+    return SAVE_PICKER + """
+    window.showDirectoryPicker = async (o) => {
+      window.__pickerCalls.push(o || {});
+      if (o && o.id === 'prospers-save') { await window.__wipeSaveHere; return window.__saveHere(); }
       const root = await navigator.storage.getDirectory();
       try { await root.removeEntry(%s, {recursive: true}); } catch {}
       const top = await root.getDirectoryHandle(%s, {create: true});
@@ -358,7 +388,7 @@ def user4(b):
     pg.on('pageerror', lambda e: print('PAGE ERROR', e))
     pg.add_init_script(opfs_loader(root, 'Pictures'))
     go_organizer(pg)
-    pg.get_by_role('button', name='Select Folder from Device').click()
+    pg.get_by_role('button', name='Pick a Folder').click()
     pg.get_by_text('Private Mode:').wait_for(timeout=20000)
     pg.get_by_text('Private Mode:').click()
     answer_and_organize(pg)
@@ -413,14 +443,15 @@ def user5(b):
     lo = pg.locator('section:has(> header h3:text-is("Left Out · not saved")) li span.font-mono').all_inner_texts()
     print('[run 5] Left Out box shows:', lo)
     # 1) Save Everything -> download
+    pg.get_by_role('button', name='Other ways').click()
     with pg.expect_download(timeout=120000) as d:
-        pg.get_by_role('button', name='Save Everything').click()
+        pg.get_by_role('button', name='Download as one file (ZIP)').click()
     pg.get_by_text('Where are my files?').wait_for(timeout=120000)
     z = zipfile.ZipFile(io.BytesIO(open(d.value.path(), 'rb').read()))
     outs = [(n, hashlib.sha256(z.read(n)).hexdigest()) for n in z.namelist() if not n.endswith('/')]
     project = {i['rel'] for i in inputs if i['rel'].startswith('my-app/') and not is_junk(i['rel'])}
     note = 'software project' in pg.locator('section p.text-sm.text-slate-600').first.inner_text() if False else None
-    verify('Run 5a - every kind of file, Save Everything download', inputs, outs, left_out=project,
+    verify('Run 5a - every kind of file, Other ways > Download as one file (ZIP)', inputs, outs, left_out=project,
            expect=lambda rel, out: (None if screen_says(shown, out.rsplit('/', 1)[-1], out.rsplit('/', 1)[0] if '/' in out else '') is None
                                     else 'screen showed something else'))
     # 2) The double-click Organize + Undo files, run for real on a copy of the folder

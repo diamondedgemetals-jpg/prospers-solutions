@@ -1,3 +1,18 @@
+# No more ZIPs on Chrome and Edge + drag a whole folder in (Nov 30, 2026)
+
+- **Save Everything never makes a ZIP on Chrome/Edge computers:**
+  - Picked a folder? Saved right back inside it (as before).
+  - Picked loose files or photos? It asks "where should we put them?" once, then writes the sorted folders straight there. The save bar says so before you tap: "you'll choose which folder to save them in".
+  - Sort My Photos in parts (500 at a time): every part goes into the **same** sorted folder, and you're only asked once.
+  - Closing the "where to save" window does nothing (you stay on the review screen). If the browser refuses, it falls back to a download.
+  - **Undo** works here too: it removes what was just saved. For photo parts, it only takes out the latest part.
+- **Drag a whole folder onto the page:** Chrome/Edge treat it exactly like Pick a Folder (and can save back into it). Safari/Firefox read every file inside it.
+- **Start screen steers people to the easy path:** on Chrome/Edge it says "Pick the folder you want to tidy up, or drag it here", with **Pick a Folder** / **Pick Files Instead** and "Easiest: pick a folder. Your sorted folders are saved right back into it, with nothing to download or unzip." Other computer browsers get a tip that Chrome/Edge skip the download.
+- The save bar says "photos" instead of "files" for photo runs.
+- **Tested:** 520 photos in 2 parts (asked once, 520 of 520 in one folder, undo removed only part 2), folder drop both ways, cancel, undo into a chosen folder, plus all 5 mock-user runs (every file accounted for).
+
+---
+
 # "Where am I?" progress line (Nov 30, 2026)
 
 - **New line at the top of the File Organizer:** ① Pick your files → ② Answer 5 questions → ③ Check & save. The step you're on is blue, finished steps get a green check, and "All done!" shows after saving.

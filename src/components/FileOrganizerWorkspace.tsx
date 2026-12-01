@@ -68,6 +68,8 @@ import {
 interface DirectoryPickerWindow extends Window {
   showDirectoryPicker?: (options?: {
     mode?: "read" | "readwrite";
+    id?: string;
+    startIn?: string;
   }) => Promise<FileSystemDirectoryHandle>;
 }
 
@@ -246,6 +248,44 @@ async function writeWithoutOverwrite(
   return name;
 }
 
+/** Read every file inside dropped folders, keeping each file's path (like the folder picker does). */
+async function readDroppedEntries(entries: FileSystemEntry[]): Promise<File[]> {
+  const out: File[] = [];
+  const walk = async (entry: FileSystemEntry, path: string, depth: number): Promise<void> => {
+    if (depth > 40 || isSkippedPath(entry.name)) return;
+    if (entry.isFile) {
+      const file = await new Promise<File>((res, rej) => (entry as FileSystemFileEntry).file(res, rej)).catch(() => null);
+      if (!file) return;
+      Object.defineProperty(file, "webkitRelativePath", { value: path ? `${path}/${entry.name}` : entry.name });
+      out.push(file);
+      return;
+    }
+    const reader = (entry as FileSystemDirectoryEntry).createReader();
+    const here = path ? `${path}/${entry.name}` : entry.name;
+    // The browser hands folder contents over in batches: keep asking until it's empty
+    for (;;) {
+      const batch = await new Promise<FileSystemEntry[]>((res, rej) => reader.readEntries(res, rej)).catch(() => []);
+      if (batch.length === 0) break;
+      for (const child of batch) await walk(child, here, depth + 1);
+    }
+  };
+  for (const e of entries) await walk(e, "", 0);
+  return out;
+}
+
+/** Chrome/Edge on a computer can write sorted folders straight into a folder (no ZIP). */
+function canSaveIntoFolders(): boolean {
+  if (typeof window === "undefined") return false;
+  const win = window as DirectoryPickerWindow;
+  let topLevel = true;
+  try {
+    topLevel = window.self === window.top;
+  } catch {
+    topLevel = false;
+  }
+  return typeof win.showDirectoryPicker === "function" && topLevel && !isPhoneApp() && !isSmallDevice();
+}
+
 /** Browser: normal download. Phone app: save + Share sheet (see lib/saveFile). */
 function triggerDownload(blob: Blob, fileName: string): Promise<string> {
   return saveFile(blob, fileName);
@@ -305,6 +345,11 @@ export function FileOrganizerWorkspace() {
     useState<string>("ALL");
   // Finish step: "Other ways to save" panel, and plain steps for finding the saved files
   const [showMoreSave, setShowMoreSave] = useState<boolean>(false);
+  // Where the last save went (the user's own folder, or one they chose), for Undo
+  const [appliedDestDir, setAppliedDestDir] = useState<FileSystemDirectoryHandle | null>(null);
+  const [appliedFolderReused, setAppliedFolderReused] = useState<boolean>(false);
+  // Sort My Photos in parts: every part goes into the same chosen folder, asked once
+  const photoSaveRef = useRef<{ dest: FileSystemDirectoryHandle; runFolder: string } | null>(null);
   const [whereSteps, setWhereSteps] = useState<string[]>([]);
   const [removeOriginalsOnApply, setRemoveOriginalsOnApply] =
     useState<boolean>(false);
@@ -384,6 +429,7 @@ export function FileOrganizerWorkspace() {
   ).length;
 
   const resetOrganizer = () => {
+    photoSaveRef.current = null;
     photoModeRef.current = false;
     photoQueueRef.current = [];
     setPhotoBatch(null);
@@ -678,13 +724,26 @@ export function FileOrganizerWorkspace() {
   };
 
   // Scan recursively via File System Access API (enables direct in-place folder & file changes!)
-  const handlePickDeviceFolder = async () => {
+  /** Pick a folder (or use one that was dragged onto the page). */
+  const handlePickDeviceFolder = async (dropped?: FileSystemDirectoryHandle) => {
     setErrorMessage("");
     const win = window as DirectoryPickerWindow;
 
-    if (typeof win.showDirectoryPicker === "function") {
+    if (dropped || typeof win.showDirectoryPicker === "function") {
       try {
-        const dirHandle = await win.showDirectoryPicker({ mode: "readwrite" });
+        const dirHandle = dropped ?? (await win.showDirectoryPicker!({ mode: "readwrite" }));
+        // A dropped folder starts read-only: ask once, so we can save right back into it
+        let canWrite = !dropped;
+        if (dropped) {
+          try {
+            const h = dropped as unknown as {
+              requestPermission?: (o: { mode: string }) => Promise<string>;
+            };
+            canWrite = (await h.requestPermission?.({ mode: "readwrite" })) === "granted";
+          } catch {
+            canWrite = false;
+          }
+        }
         const scanned: LocalFileRecord[] = [];
         let hitLimit = false;
         let tooDeep = 0;
@@ -747,7 +806,8 @@ export function FileOrganizerWorkspace() {
           return;
         }
 
-        setRootDirHandle(dirHandle);
+        // Without permission to write, Save Everything will ask where to save instead
+        setRootDirHandle(canWrite ? dirHandle : null);
         setFolderLabel(dirHandle.name);
         await finishScan(scanned, hitLimit);
         if (tooDeep > 0) {
@@ -764,6 +824,10 @@ export function FileOrganizerWorkspace() {
           msg.toLowerCase().includes("aborted") ||
           msg.toLowerCase().includes("user gesture")
         ) {
+          return;
+        }
+        if (dropped) {
+          setErrorMessage("We couldn't open that folder. Try the Pick a Folder button instead.");
           return;
         }
         // Cross-origin preview iframe blocks showDirectoryPicker -> open the standard folder picker
@@ -1031,21 +1095,27 @@ export function FileOrganizerWorkspace() {
 
   // Apply directly to the user's folder. Everything goes into ONE new folder, nothing is overwritten,
   // and originals are only removed (if the user asked) after the copy is checked.
-  const handleApplyDirectlyToDisk = async (): Promise<boolean> => {
-    if (!rootDirHandle) return false;
+  const handleApplyDirectlyToDisk = async (
+    dest: FileSystemDirectoryHandle | null = rootDirHandle,
+    destLabel: string = folderLabel,
+    reuseRunFolder?: string,
+  ): Promise<boolean> => {
+    if (!dest) return false;
     const { ops, byId } = finalApprovedOps();
     if (ops.length === 0) return false;
+    // Originals can only be removed when saving inside the folder they came from
+    const mayRemove = dest === rootDirHandle && !photoRun;
 
     setErrorMessage("");
     setApplyProgressCount(0);
     setStage("applying");
 
-    const runFolder = runFolderName();
+    const runFolder = reuseRunFolder ?? runFolderName();
     const entries: AppliedEntry[] = [];
     let failed = 0;
 
     try {
-      const runDir = await rootDirHandle.getDirectoryHandle(runFolder, {
+      const runDir = await dest.getDirectoryHandle(runFolder, {
         create: true,
       });
 
@@ -1059,7 +1129,7 @@ export function FileOrganizerWorkspace() {
             rec.file,
           );
           let moved = false;
-          if (removeOriginalsOnApply && rec.parentHandle) {
+          if (mayRemove && removeOriginalsOnApply && rec.parentHandle) {
             try {
               await rec.parentHandle.removeEntry(rec.meta.name);
               moved = true;
@@ -1112,22 +1182,26 @@ export function FileOrganizerWorkspace() {
 
       setAppliedEntries(entries);
       setAppliedRunFolder(runFolder);
+      setAppliedDestDir(dest);
+      setAppliedFolderReused(Boolean(reuseRunFolder));
       setUndoState("idle");
       const movedCount = moves.length;
+      const leftAfter = photoQueueRef.current.length;
       setAppliedSummaryMessage(
-        `Organized ${entries.length} files into the new folder "${runFolder}" inside "${folderLabel}". ` +
+        `Saved ${entries.length} ${photoRun ? "photos" : "files"} into the folder "${runFolder}" inside "${destLabel}". ` +
           (movedCount > 0
             ? `${movedCount} originals were moved. You can undo below, or later with the file in "${runFolder}/_Undo".`
             : "Your original files were not touched.") +
           (failed > 0
             ? ` ${failed} files could not be copied and were left exactly where they were.`
-            : ""),
+            : "") +
+          (leftAfter > 0 ? ` ${leftAfter.toLocaleString()} more photos are waiting: tap "Sort Next" below.` : ""),
       );
       setWhereSteps([
-        `Open your "${folderLabel}" folder on this computer.`,
-        `Inside it, open the new folder called "${runFolder}".`,
-        `Your files are sorted into folders in there.` +
-          (movedCount > 0 ? "" : " Your original files are still where they were."),
+        `Open your "${destLabel}" folder on this computer.`,
+        `Inside it, open the folder called "${runFolder}".`,
+        `Your ${photoRun ? "photos are sorted by year and month" : "files are sorted into folders"} in there.` +
+          (movedCount > 0 ? "" : ` Your original ${photoRun ? "photos are" : "files are"} still where they were.`),
       ]);
       setStage("done");
       return true;
@@ -1144,7 +1218,7 @@ export function FileOrganizerWorkspace() {
 
   // In-app undo: puts moved files back and removes the new folder
   const handleUndoApply = async () => {
-    if (!rootDirHandle || !appliedRunFolder) return;
+    if (!appliedDestDir || !appliedRunFolder) return;
     setUndoState("working");
     setErrorMessage("");
     const byId = new Map(records.map((r) => [r.meta.id, r]));
@@ -1178,9 +1252,18 @@ export function FileOrganizerWorkspace() {
       }
     }
 
-    if (problems === 0) {
+    if (problems === 0 && appliedFolderReused) {
+      // Earlier photo parts live in this folder too: only take out what this save added
+      for (const entry of appliedEntries) {
+        try {
+          await entry.destDir.removeEntry(entry.destName);
+        } catch {
+          problems++;
+        }
+      }
+    } else if (problems === 0) {
       try {
-        await rootDirHandle.removeEntry(appliedRunFolder, { recursive: true });
+        await appliedDestDir.removeEntry(appliedRunFolder, { recursive: true });
       } catch {
         problems++;
       }
@@ -1189,7 +1272,9 @@ export function FileOrganizerWorkspace() {
     setUndoState("done");
     setAppliedSummaryMessage(
       problems === 0
-        ? `Undone. Every file is back where it was, and "${appliedRunFolder}" was removed.`
+        ? appliedFolderReused
+          ? `Undone. The ${appliedEntries.length} photos from this part were taken back out of "${appliedRunFolder}". Your originals were never touched.`
+          : `Undone. Every file is back where it was, and "${appliedRunFolder}" was removed.`
         : `Mostly undone. ${problems} files need a manual check, so "${appliedRunFolder}" was kept. Nothing was deleted.`,
     );
   };
@@ -1327,11 +1412,40 @@ export function FileOrganizerWorkspace() {
   // If the browser blocks writing to the folder, fall back to the download so it still works.
   const saveEverything = async () => {
     setShowMoreSave(false);
+    // 1) Picked a folder: save right inside it
     if (rootDirHandle && !photoRun) {
-      const ok = await handleApplyDirectlyToDisk();
+      const ok = await handleApplyDirectlyToDisk(rootDirHandle, folderLabel);
       if (ok) return;
       setErrorMessage("");
+    } else if (canSaveIntoFolders()) {
+      // 2) Picked files or photos on Chrome/Edge: ask where to put them, then write the folders there
+      let target = photoSaveRef.current;
+      if (!target) {
+        try {
+          const dest = await (window as DirectoryPickerWindow).showDirectoryPicker!({
+            mode: "readwrite",
+            id: "prospers-save",
+            startIn: photoRun ? "pictures" : "documents",
+          });
+          target = { dest, runFolder: runFolderName() };
+        } catch (err) {
+          const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err);
+          if (/abort/i.test(msg)) return; // they closed the "where to save" window: stay here
+          target = null; // the browser refused: fall back to a download below
+        }
+      }
+      if (target) {
+        const reuse = photoRun && photoSaveRef.current ? target.runFolder : undefined;
+        const ok = await handleApplyDirectlyToDisk(target.dest, target.dest.name, reuse ?? target.runFolder);
+        if (ok) {
+          if (photoRun) photoSaveRef.current = target;
+          if (!reuse) setAppliedFolderReused(false);
+          return;
+        }
+        setErrorMessage("");
+      }
     }
+    // 3) Everything else (phones, Safari, Firefox): one-tap download / phone save
     await handleDownloadOrganizedZip();
   };
 
@@ -1586,9 +1700,37 @@ export function FileOrganizerWorkspace() {
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault();
-                if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-                  ingestFileList(e.dataTransfer.files, "Dropped Files");
-                }
+                photoModeRef.current = false;
+                // Everything has to be grabbed right now: the browser forgets it after this moment
+                const items = Array.from(e.dataTransfer.items ?? []).filter((i) => i.kind === "file");
+                const handles = items.map((i) =>
+                  (i as DataTransferItem & {
+                    getAsFileSystemHandle?: () => Promise<FileSystemHandle | null>;
+                  }).getAsFileSystemHandle?.(),
+                );
+                const entries = items.map((i) => i.webkitGetAsEntry?.() ?? null);
+                const files = Array.from(e.dataTransfer.files ?? []);
+                void (async () => {
+                  // Chrome/Edge, one folder: works exactly like Pick a Folder (and can save back into it)
+                  if (items.length === 1 && handles[0]) {
+                    const h = await handles[0].catch(() => null);
+                    if (h && h.kind === "directory") {
+                      await handlePickDeviceFolder(h as FileSystemDirectoryHandle);
+                      return;
+                    }
+                  }
+                  // Any browser, folders inside the drop: read everything in them
+                  if (entries.some((en) => en?.isDirectory)) {
+                    setScanProgress("Reading your folder...");
+                    const collected = await readDroppedEntries(entries.filter(Boolean) as FileSystemEntry[]);
+                    setScanProgress("");
+                    const label = entries.length === 1 && entries[0] ? entries[0].name : "Dropped Files";
+                    if (collected.length > 0) ingestFileList(collected, label);
+                    else setErrorMessage("We could not find any files to organize there.");
+                    return;
+                  }
+                  if (files.length > 0) ingestFileList(files, "Dropped Files");
+                })();
               }}
               className="border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-xl p-8 text-center space-y-4 bg-slate-50/50 transition-colors"
             >
@@ -1597,7 +1739,9 @@ export function FileOrganizerWorkspace() {
               </div>
               <div className="space-y-1">
                 <h2 className="text-base font-semibold text-slate-900">
-                  Choose a folder or drop files from your File Explorer
+                  {canSaveIntoFolders()
+                    ? "Pick the folder you want to tidy up, or drag it here"
+                    : "Choose a folder or drop files from your File Explorer"}
                 </h2>
                 <p className="text-xs text-slate-500 max-w-md mx-auto">
                   {privateMode
@@ -1629,7 +1773,7 @@ export function FileOrganizerWorkspace() {
                   className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-600 rounded-xl hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <FolderInput className="w-4 h-4" />
-                  <span>Select Folder from Device</span>
+                  <span>{canSaveIntoFolders() ? "Pick a Folder" : "Select Folder from Device"}</span>
                 </button>
                 <button
                   type="button"
@@ -1640,9 +1784,22 @@ export function FileOrganizerWorkspace() {
                   className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-800 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Upload className="w-4 h-4" />
-                  <span>Select Multiple Files</span>
+                  <span>{canSaveIntoFolders() ? "Pick Files Instead" : "Select Multiple Files"}</span>
                 </button>
               </div>
+              {canSaveIntoFolders() ? (
+                <p className="text-sm font-bold text-emerald-700">
+                  Easiest: pick a folder. Your sorted folders are saved right back into it, with nothing
+                  to download or unzip.
+                </p>
+              ) : (
+                !isSmallDevice() && (
+                  <p className="text-xs text-slate-500">
+                    Tip: in Chrome or Edge, your sorted folders are saved straight into your folder.
+                    In this browser they come as one download.
+                  </p>
+                )
+              )}
 
               {iframePickerFallbackNote && (
                 <p className="text-xs text-slate-500 pt-2">
@@ -2346,7 +2503,7 @@ export function FileOrganizerWorkspace() {
                       type="button"
                       onClick={() => {
                         setShowMoreSave(false);
-                        void handleApplyDirectlyToDisk();
+                        void handleApplyDirectlyToDisk(rootDirHandle, folderLabel);
                       }}
                       disabled={approvedCount === 0}
                       className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-slate-800 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 disabled:opacity-45 cursor-pointer"
@@ -2395,10 +2552,14 @@ export function FileOrganizerWorkspace() {
                     <p className="text-xs sm:text-sm text-slate-600 tabular-nums">
                       {approvedCount === 0
                         ? "Pick at least one file to save."
-                        : `${approvedCount.toLocaleString()} ${approvedCount === 1 ? "file" : "files"} into ${folderCount} ${folderCount === 1 ? "folder" : "folders"} · ` +
+                        : `${approvedCount.toLocaleString()} ${photoRun ? (approvedCount === 1 ? "photo" : "photos") : approvedCount === 1 ? "file" : "files"} into ${folderCount} ${folderCount === 1 ? "folder" : "folders"} · ` +
                           (rootDirHandle && !photoRun
                             ? `saves into a new folder inside "${folderLabel}"`
-                            : isPhoneApp()
+                            : photoRun && photoSaveRef.current
+                              ? `saves into "${photoSaveRef.current.runFolder}" with the others`
+                              : canSaveIntoFolders()
+                                ? "you'll choose which folder to save them in"
+                                : isPhoneApp()
                               ? `saves to Documents › ${PHONE_SAVE_FOLDER}`
                               : "downloads to this device") +
                           " · your originals stay safe"}
