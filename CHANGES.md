@@ -1,3 +1,13 @@
+# "Where am I?" progress line (Nov 30, 2026)
+
+- **New line at the top of the File Organizer:** ① Pick your files → ② Answer 5 questions → ③ Check & save. The step you're on is blue, finished steps get a green check, and "All done!" shows after saving.
+- **Photos have 2 steps:** ① Pick your photos → ② Check & save (they skip the questions).
+- **On phones** only the current step's name shows, so it fits on one line.
+- The review screen now says "Step 3 of 3 · Ready to save" (photos: "Step 2 of 2"), matching "Step 2 of 3" on the questions screen.
+- **Tested:** walked every step on computer and phone; all 5 mock-user runs still pass (every file accounted for).
+
+---
+
 # Every file accounted for: 3 full mock-user passes, 6 fixes (Nov 30, 2026)
 
 Five mock users run end to end in a real browser, 3 times in a row. Every file is fingerprinted going in and checked coming out. All 8 checks passed on all 3 passes: no file lost, none doubled, none changed, all in the right folder (see `tests/e2e`).

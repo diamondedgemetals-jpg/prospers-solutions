@@ -184,7 +184,7 @@ def user1(b):
     bar = pg.locator('div.fixed.bottom-0').inner_text().replace('\n', ' | ')
     pg.get_by_role('button', name='Save Everything').click()
     pg.get_by_text('Where are my files?').wait_for(timeout=20000)
-    steps = pg.locator('ol').inner_text().replace('\n', ' ')
+    steps = pg.locator('div:has(> p:text-is("Where are my files?")) ol').inner_text().replace('\n', ' ')
     tree = pg.evaluate("""async () => { const out = []; const root = await navigator.storage.getDirectory();
       async function walk(d, p) { for await (const [n, h] of d.entries()) {
         if (h.kind === 'directory') await walk(h, p + n + '/');
@@ -289,7 +289,7 @@ def user3(b):
     with pg.expect_download() as d:
         pg.get_by_role('button', name=re.compile('Save \\d+ Photo')).click()
     pg.get_by_text('Where are my files?').wait_for(timeout=20000)
-    steps = pg.locator('ol').inner_text().replace('\n', ' ')
+    steps = pg.locator('div:has(> p:text-is("Where are my files?")) ol').inner_text().replace('\n', ' ')
     z = zipfile.ZipFile(io.BytesIO(open(d.value.path(), 'rb').read()))
     outs = [(n, hashlib.sha256(z.read(n)).hexdigest()) for n in z.namelist() if not n.endswith('/')]
     pg.screenshot(path='/tmp/pt/u3-done.png', full_page=True)

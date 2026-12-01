@@ -19,6 +19,7 @@ import {
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import JSZip from "jszip";
 import { FolderBoard } from "./FolderBoard";
+import { StepLine } from "./StepLine";
 import {
   ArrowRight,
   Check,
@@ -1413,6 +1414,27 @@ export function FileOrganizerWorkspace() {
         }}
       />
 
+      {/* Where am I? Photos skip the questions, so they only have 2 steps */}
+      {photoRun || (stage === "select" && photoModeRef.current && !!scanProgress) ? (
+        <StepLine
+          steps={["Pick your photos", "Check & save"]}
+          current={stage === "done" ? 3 : stage === "select" ? 1 : 2}
+        />
+      ) : (
+        <StepLine
+          steps={["Pick your files", "Answer 5 questions", "Check & save"]}
+          current={
+            stage === "done"
+              ? 4
+              : stage === "review" || stage === "applying"
+                ? 3
+                : stage === "select"
+                  ? 1
+                  : 2
+          }
+        />
+      )}
+
       {errorMessage && (
         <div
           role="alert"
@@ -2050,7 +2072,7 @@ export function FileOrganizerWorkspace() {
             <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-6 border-b border-slate-200">
               <div className="space-y-2 max-w-2xl">
                 <div className="flex items-center gap-2 text-xs text-emerald-700 font-medium tabular-nums">
-                  <span>Ready to save</span>
+                  <span>{photoRun ? "Step 2 of 2" : "Step 3 of 3"} · Ready to save</span>
                   <span aria-hidden="true">·</span>
                   <span>{approvedCount} files selected</span>
                   <span aria-hidden="true">·</span>
