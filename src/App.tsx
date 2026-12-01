@@ -22,6 +22,7 @@ import {
   CircleHelp,
   Settings,
 } from 'lucide-react';
+import { HelpPage, TermsPage } from './components/InfoPages';
 import { FileOrganizerWorkspace } from './components/FileOrganizerWorkspace';
 import { MarkdownReport } from './components/MarkdownReport';
 import { ResearchProgressPanel } from './components/ResearchProgressPanel';
@@ -35,7 +36,7 @@ import type {
   WorkspacePreferences,
 } from './types/research';
 
-type ActiveView = 'research' | 'organizer' | 'history' | 'how-it-works' | 'preferences';
+type ActiveView = 'research' | 'organizer' | 'history' | 'how-it-works' | 'preferences' | 'terms';
 type WorkflowStage = 'idle' | 'planning' | 'awaiting-approval' | 'researching' | 'completed';
 
 const STORAGE_REPORTS_KEY = 'prospers_saved_reports_v1';
@@ -104,6 +105,32 @@ function formatReadableDate(iso: string): string {
 
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>('research');
+  const headerRef = useRef<HTMLElement>(null);
+  // Every page opens at the top
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [activeView]);
+  // Remember how tall the top bar is, so bars that stick to the top sit just under it
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const set = () => document.documentElement.style.setProperty('--hdr', `${Math.round(el.getBoundingClientRect().height)}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  useEffect(() => {
+    const open = (e: Event) => {
+      const view = (e as CustomEvent<string>).detail as ActiveView;
+      if (view) {
+        setActiveView(view);
+        window.scrollTo(0, 0);
+      }
+    };
+    window.addEventListener('prospers:open', open);
+    return () => window.removeEventListener('prospers:open', open);
+  }, []);
   const [organizerResetKey, setOrganizerResetKey] = useState<number>(0);
 
   // Workspace preferences
@@ -645,7 +672,7 @@ export default function App() {
   return (
     <div className="app-bold min-h-screen flex flex-col bg-slate-50 text-slate-900">
       {/* Strict 3-Zone Top Bar Contract (hidden when printing PDF) */}
-      <header className="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 sm:px-6 py-3 sm:py-3.5 print:hidden">
+      <header ref={headerRef} className="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 sm:px-6 py-3 sm:py-3.5 print:hidden">
         <div className="max-w-[1200px] mx-auto flex items-center justify-between gap-8">
           <button
             type="button"
@@ -698,7 +725,7 @@ export default function App() {
                 activeView === 'how-it-works' ? 'text-slate-900 font-semibold' : ''
               }`}
             >
-              How It Works
+              Help
             </button>
             <button
               type="button"
@@ -718,13 +745,13 @@ export default function App() {
               className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>{activeView === 'organizer' ? 'New Folder' : 'New Task'}</span>
+              <span>{activeView === 'organizer' ? 'Start New' : 'New Task'}</span>
             </button>
           </div>
         </div>
 
         {/* Phones: five big buttons with an icon and a short name (everything fits, nothing cut off) */}
-        <nav aria-label="Main" className="grid md:hidden grid-cols-5 gap-1 pt-2 mt-2.5 border-t border-slate-100">
+        <nav aria-label="Main" className="grid md:hidden grid-cols-5 gap-1 pt-1.5 mt-2 border-t border-slate-100">
           {(
             [
               ['research', 'Research', Search],
@@ -739,11 +766,11 @@ export default function App() {
               type="button"
               onClick={() => setActiveView(view)}
               aria-current={activeView === view ? 'page' : undefined}
-              className={`flex flex-col items-center justify-center gap-0.5 min-h-12 rounded-xl text-[11px] font-bold tabular-nums cursor-pointer ${
+              className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg text-[10px] font-bold tabular-nums cursor-pointer ${
                 activeView === view ? 'bg-blue-50 text-blue-700' : 'text-slate-600 active:bg-slate-100'
               }`}
             >
-              <Icon className="w-5 h-5" aria-hidden="true" />
+              <Icon className="w-4 h-4" aria-hidden="true" />
               <span className="truncate max-w-full">{label}</span>
             </button>
           ))}
@@ -753,7 +780,7 @@ export default function App() {
       <main className="flex-1 max-w-[1200px] w-full mx-auto px-4 sm:px-6 py-6 sm:py-10">
         {/* Quick Workspace Switcher on Main Views */}
         {(activeView === 'research' || activeView === 'organizer') && (
-          <div className="flex justify-center mb-8 print:hidden">
+          <div className="hidden md:flex justify-center mb-8 print:hidden">
             <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
               <button
                 type="button"
@@ -1470,69 +1497,11 @@ export default function App() {
           </section>
         )}
 
-        {/* VIEW 4: HOW IT WORKS */}
-        {activeView === 'how-it-works' && (
-          <section className="max-w-4xl mx-auto space-y-8">
-            <div className="space-y-2 pb-6 border-b border-slate-200">
-              <div className="text-xs text-slate-500">Client Guide · Zero Setup Required</div>
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-                How Prospers Solutions Works
-              </h1>
-              <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-                Two browser-ready assistants in one workspace: verify complex questions across
-                authoritative web sources, or declutter and organize folders from your computer.
-              </p>
-            </div>
+        {/* VIEW 4: HELP */}
+        {activeView === 'how-it-works' && <HelpPage go={(v) => { setActiveView(v); window.scrollTo(0, 0); }} />}
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
-                <div className="text-xs font-mono tabular-nums font-semibold text-blue-700">
-                  01. Deep Web Research
-                </div>
-                <h2 className="text-lg font-semibold text-slate-900">
-                  Real-Time Sub-Question Verification
-                </h2>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  Type any question in plain English. Prospers Solutions breaks it into 3–5 concrete
-                  sub-questions, shows live progress as each sub-question is verified against
-                  official docs and primary sources, and delivers a printable report with a{' '}
-                  <strong>Confidence &amp; Gaps</strong> audit and <strong>1 Next-Step Recommendation</strong>.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setActiveView('research')}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:underline pt-1 cursor-pointer"
-                >
-                  <span>Open Web Research</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
-                <div className="text-xs font-mono tabular-nums font-semibold text-blue-700">
-                  02. Device File Organizer
-                </div>
-                <h2 className="text-lg font-semibold text-slate-900">
-                  First Assessment + 5 Questions + Clean Folders
-                </h2>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  Select any messy folder or batch of files from your computer. The agent runs an
-                  initial assessment, asks <strong>5 quick questions</strong> about how you want
-                  similar items grouped (and suggests clearer names you can choose), waits for your agreement, and either applies
-                  changes directly to your folder or packages a clean organized ZIP.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setActiveView('organizer')}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:underline pt-1 cursor-pointer"
-                >
-                  <span>Open File Organizer</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-          </section>
-        )}
+        {/* TERMS AND CONDITIONS */}
+        {activeView === 'terms' && <TermsPage go={(v) => { setActiveView(v); window.scrollTo(0, 0); }} />}
 
         {/* VIEW 5: WORKSPACE PREFERENCES */}
         {activeView === 'preferences' && (
@@ -1667,7 +1636,7 @@ export default function App() {
 
       <footer className="border-t border-slate-200 bg-white px-6 py-4 mt-auto print:hidden">
         <div className="max-w-[1200px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
-          <span>Prospers Solutions · Web Research &amp; Smart File Organization</span>
+          <span>© Prospers Solutions. Name and logo are trademarks of their owner.</span>
           <div className="flex items-center gap-4">
             <button
               type="button"
@@ -1682,7 +1651,15 @@ export default function App() {
               onClick={() => setActiveView('how-it-works')}
               className="hover:text-slate-900 transition-colors cursor-pointer"
             >
-              How It Works
+              Help
+            </button>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => setActiveView('terms')}
+              className="hover:text-slate-900 transition-colors cursor-pointer"
+            >
+              Terms
             </button>
             <span aria-hidden="true">·</span>
             <button

@@ -1,3 +1,4 @@
+import re
 """Three mock users, end to end in a real browser. Every file is fingerprinted going in and
 checked coming out: nothing lost, nothing doubled, right folder, file type kept."""
 import base64, hashlib, io, json, os, re, sys, zipfile
@@ -82,15 +83,15 @@ def verify(label, inputs, outputs, left_out=(), expect=None):
 
 def go_organizer(pg):
     pg.goto(APP)
-    pg.get_by_text('Device File Organizer').first.click()
+    pg.locator('button:visible').filter(has_text=re.compile(r'^(Device File Organizer|Organizer)$')).first.click()
     pg.wait_for_timeout(500)
 
 
 def answer_and_organize(pg):
-    pg.get_by_text('Run First Assessment').click()
+    pg.get_by_role('button', name=re.compile('Next: 5 Questions')).click()
     pg.get_by_text('I agree to these 5 answers').click()
-    pg.get_by_role('button', name='Agree & Organize My Files').click()
-    pg.get_by_role('button', name=re.compile('Save Everything|Save \\d+ Photo')).wait_for(timeout=20000)
+    pg.get_by_role('button', name='Organize My Files').click()
+    pg.get_by_role('button', name=re.compile('^Save$|Save \\d+ Photo')).wait_for(timeout=20000)
 
 
 def board(pg):
@@ -177,13 +178,13 @@ def user1(b):
     pg.route('**/api/files/organize', organize)
     pg.route('**/api/files/peek', lambda r: r.fulfill(json={'titles': []}))
     go_organizer(pg)
-    pg.get_by_role('button', name='Pick a Folder').click()
-    pg.get_by_text('Run First Assessment').wait_for(timeout=20000)
+    pg.get_by_role('button', name='Upload a Folder').click()
+    pg.get_by_role('button', name=re.compile('Next: 5 Questions')).wait_for(timeout=20000)
     answer_and_organize(pg)
     shown = board(pg)
     pg.screenshot(path='/tmp/pt/u1-review.png', full_page=True)
     bar = pg.locator('div.fixed.bottom-0').inner_text().replace('\n', ' | ')
-    pg.get_by_role('button', name='Save Everything').click()
+    pg.get_by_role('button', name='Save', exact=True).click()
     pg.get_by_text('Where are my files?').wait_for(timeout=20000)
     steps = pg.locator('div:has(> p:text-is("Where are my files?")) ol').inner_text().replace('\n', ' ')
     tree = pg.evaluate("""async () => { const out = []; const root = await navigator.storage.getDirectory();
@@ -246,7 +247,7 @@ def user2(b):
     after = board(pg)
     pg.screenshot(path='/tmp/pt/u2-review.png', full_page=True)
     bar = pg.locator('div.fixed.bottom-0').inner_text().replace('\n', ' | ')
-    pg.get_by_role('button', name='Save Everything').click()
+    pg.get_by_role('button', name='Save', exact=True).click()
     pg.get_by_text('Where are my files?').wait_for(timeout=20000)
     steps = pg.locator('div:has(> p:text-is("Where are my files?")) ol').inner_text().replace('\n', ' ')
     tree = opfs_tree(pg, 'SaveHere')
@@ -390,14 +391,14 @@ def user4(b):
     pg.on('pageerror', lambda e: print('PAGE ERROR', e))
     pg.add_init_script(opfs_loader(root, 'Pictures'))
     go_organizer(pg)
-    pg.get_by_role('button', name='Pick a Folder').click()
+    pg.get_by_role('button', name='Upload a Folder').click()
     pg.get_by_text('Private Mode:').wait_for(timeout=20000)
     pg.get_by_text('Private Mode:').click()
     answer_and_organize(pg)
-    pg.get_by_role('button', name='Other ways').click()
+    pg.get_by_role('button', name='More').click()
     pg.get_by_text('also remove the old copies').click()
     checked = pg.locator('label:has-text("also remove the old copies") input').is_checked()
-    pg.get_by_role('button', name='Save Everything').click()
+    pg.get_by_role('button', name='Save', exact=True).click()
     pg.get_by_text('Where are my files?').wait_for(timeout=30000)
     msg = pg.locator('section p.text-sm, section p.sm\\:text-base').first.inner_text()
     after_save = opfs_tree(pg, 'Pictures')
@@ -445,7 +446,7 @@ def user5(b):
     lo = pg.locator('section:has(> header h3:text-is("Left Out · not saved")) li span.font-mono').all_inner_texts()
     print('[run 5] Left Out box shows:', lo)
     # 1) Save Everything -> download
-    pg.get_by_role('button', name='Other ways').click()
+    pg.get_by_role('button', name='More').click()
     with pg.expect_download(timeout=120000) as d:
         pg.get_by_role('button', name='Download as one file (ZIP)').click()
     pg.get_by_text('Where are my files?').wait_for(timeout=120000)
@@ -458,7 +459,7 @@ def user5(b):
                                     else 'screen showed something else'))
     # 2) The double-click Organize + Undo files, run for real on a copy of the folder
     pg.get_by_role('button', name='Back to File List').click()
-    pg.get_by_role('button', name='Other ways').click()
+    pg.get_by_role('button', name='More').click()
     with pg.expect_download() as d2:
         pg.get_by_role('button', name='Get Organize & Undo Files').click()
     sz = zipfile.ZipFile(io.BytesIO(open(d2.value.path(), 'rb').read()))

@@ -1673,12 +1673,12 @@ export function FileOrganizerWorkspace() {
       {/* Where am I? Photos skip the questions, so they only have 2 steps */}
       {photoRun || (stage === "select" && photoModeRef.current && !!scanProgress) ? (
         <StepLine
-          steps={["Pick your photos", "Check & save"]}
+          steps={["Pick photos", "Save"]}
           current={stage === "done" ? 3 : stage === "select" ? 1 : 2}
         />
       ) : (
         <StepLine
-          steps={["Pick your files", "Answer 5 questions", "Check & save"]}
+          steps={["Upload", "5 questions", "Save"]}
           current={
             stage === "done"
               ? 4
@@ -1709,139 +1709,14 @@ export function FileOrganizerWorkspace() {
 
       {/* STAGE 1: SELECT DEVICE FOLDER / FILES & ENTER COMMAND */}
       {stage === "select" && (
-        <div className="max-w-3xl mx-auto space-y-8">
-          <section className="text-center space-y-3 pt-2">
-            <div className="flex items-center justify-center gap-2 text-xs text-slate-500">
-              <span>Smart Folder Grouping</span>
-              <span aria-hidden="true">·</span>
-              <span>5-Question Guided Check</span>
-              <span aria-hidden="true">·</span>
-              <span>Name Ideas You Choose</span>
-            </div>
-            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 text-balance">
-              Organize messy folders &amp; files into clean categories
-            </h1>
-            <p className="text-base text-slate-600 max-w-2xl mx-auto leading-relaxed">
-              {isSmallDevice()
-                ? "Pick photos or files on your phone. "
-                : "Select any folder or batch of files from your computer. "}
-              Prospers Solutions looks them over, asks <strong>5 quick questions</strong>{" "}
-              to confirm your preferences, and organizes similar files into
-              tidy, clearly named folders.
-            </p>
+        <div className="max-w-xl mx-auto space-y-4">
+          <section className="text-center space-y-1 pt-1">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">Organize your files</h1>
+            <p className="text-sm text-slate-600">Upload. Answer 5 questions. Save.</p>
           </section>
 
-          {/* ONE TAP: Sort My Photos */}
-          <section
-            aria-labelledby="sort-photos-title"
-            className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8"
-          >
-            <div className="flex flex-col sm:flex-row sm:items-center gap-5">
-              <div className="flex-1 space-y-1.5">
-                <h2
-                  id="sort-photos-title"
-                  className="text-xl font-bold text-slate-900 flex items-center gap-2"
-                >
-                  <Images className="w-5 h-5 text-blue-600" aria-hidden="true" />
-                  Sort My Photos
-                </h2>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  One tap: pick your photos (Select All works too). They go in
-                  order by the date they were taken, in year and month folders,
-                  keep their original name (like IMG_4021), and copies and
-                  look-alikes are set aside. Up to {PHOTO_BATCH} at a time.
-                  Nothing is deleted, and your photos never leave this device (unless you ask for AI
-                  name ideas, which sends small previews only).
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={startPhotoSort}
-                disabled={!!scanProgress}
-                className="inline-flex items-center justify-center gap-2 px-7 py-4 text-base font-semibold text-white bg-blue-600 rounded-2xl hover:bg-blue-700 disabled:opacity-60 transition-colors shrink-0 cursor-pointer"
-              >
-                {scanProgress && photoModeRef.current ? (
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                ) : (
-                  <Images className="w-5 h-5" />
-                )}
-                <span>{scanProgress && photoModeRef.current ? "Sorting..." : "Sort My Photos"}</span>
-              </button>
-            </div>
-            {scanProgress && photoModeRef.current && (
-              <p role="status" className="mt-4 text-sm text-slate-700 tabular-nums">
-                {scanProgress}
-              </p>
-            )}
-          </section>
-
-          <div className="flex items-center gap-3 text-xs text-slate-400" aria-hidden="true">
-            <div className="flex-1 border-t border-slate-200" />
-            <span>or organize any other files</span>
-            <div className="flex-1 border-t border-slate-200" />
-          </div>
-
-          <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6">
-            {/* Saved Filing Styles */}
-            <div className="space-y-2">
-              <div className="text-xs font-semibold text-slate-800">
-                Start from a Filing Style{" "}
-                <span className="font-normal text-slate-500">(optional)</span>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {allStyles.map((s) => (
-                  <span key={s.id} className="inline-flex items-center">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        chooseStyle(activeStyleId === s.id ? "" : s.id)
-                      }
-                      className={`px-3 py-1.5 text-xs font-medium border transition-colors cursor-pointer ${
-                        s.starter ? "rounded-lg" : "rounded-l-lg"
-                      } ${
-                        activeStyleId === s.id
-                          ? "bg-blue-600 text-white border-blue-600"
-                          : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
-                      }`}
-                    >
-                      {s.name}
-                    </button>
-                    {!s.starter && (
-                      <button
-                        type="button"
-                        onClick={() => deleteStyle(s.id)}
-                        aria-label={`Delete ${s.name}`}
-                        title="Delete this Filing Style"
-                        className="px-2 py-1.5 text-xs border border-l-0 border-slate-200 rounded-r-lg bg-white text-slate-400 hover:text-red-700 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            {/* Plain-English Command Input */}
-            <div className="space-y-1.5">
-              <label
-                htmlFor="organizer-command"
-                className="text-xs font-semibold text-slate-800"
-              >
-                Tell the organizer what you want done
-              </label>
-              <textarea
-                id="organizer-command"
-                rows={2}
-                value={command}
-                onChange={(e) => setCommand(e.target.value)}
-                placeholder="e.g., Sort my downloads into similar categories, separate invoices by year, and suggest clearer names for cryptic photo or scan files..."
-                className="w-full p-3.5 text-sm sm:text-base bg-slate-50/70 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-blue-600 resize-y"
-              />
-            </div>
-
-            {/* File Explorer Dropzone & Picker Buttons */}
-            <div
+          {records.length === 0 || scanProgress ? (
+            <section
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault();
@@ -1877,29 +1752,47 @@ export function FileOrganizerWorkspace() {
                   if (files.length > 0) ingestFileList(files, "Dropped Files");
                 })();
               }}
-              className="border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-xl p-8 text-center space-y-4 bg-slate-50/50 transition-colors"
+              className="bg-white border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-2xl p-6 text-center space-y-3 transition-colors"
             >
-              <div className="w-11 h-11 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
-                <FolderOpen className="w-5 h-5" />
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    photoModeRef.current = false;
+                    filesInputRef.current?.click();
+                  }}
+                  disabled={!!scanProgress}
+                  className="inline-flex items-center gap-2 px-6 py-3 text-sm font-bold text-white bg-blue-600 rounded-xl hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>Upload Files</span>
+                </button>
+                {!isSmallDevice() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      photoModeRef.current = false;
+                      void handlePickDeviceFolder();
+                    }}
+                    disabled={!!scanProgress}
+                    className="inline-flex items-center gap-2 px-4 py-3 text-sm font-bold text-slate-800 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+                  >
+                    <FolderInput className="w-4 h-4" />
+                    <span>Upload a Folder</span>
+                  </button>
+                )}
               </div>
-              <div className="space-y-1">
-                <h2 className="text-base font-semibold text-slate-900">
-                  {isSmallDevice()
-                    ? "Pick the files you want to tidy up"
-                    : canSaveIntoFolders()
-                      ? "Pick the folder you want to tidy up, or drag it here"
-                      : "Choose a folder or drop files from your File Explorer"}
-                </h2>
-                <p className="text-xs text-slate-500 max-w-md mx-auto">
-                  {privateMode
-                    ? 'Private Mode is on: nothing is sent anywhere. Everything is sorted right here on your device.'
-                    : photoLook
-                      ? 'Your files stay on your device. To plan your folders we send file names, dates, the first line of plain-text files, and small previews of photos with unclear names (so the AI can suggest names). Turn on Private Mode to send nothing.'
-                      : 'Your files stay on your device. Only file names, dates, and the first line of plain-text files are sent to plan your folders.'}
+              {scanProgress ? (
+                <p role="status" className="flex items-center justify-center gap-2 text-sm text-slate-700 tabular-nums">
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                  <span>{scanProgress}</span>
                 </p>
-              </div>
-
-              <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+              ) : (
+                <p className="text-xs text-slate-500">
+                  {isSmallDevice() ? "Pick the files you want to tidy up." : "Or drag files or a folder here."}
+                </p>
+              )}
+              <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={privateMode}
@@ -1907,12 +1800,111 @@ export function FileOrganizerWorkspace() {
                   className="w-4 h-4 accent-blue-600"
                 />
                 <span>
-                  <span className="font-semibold">Private Mode:</span> keep everything on this
-                  device (works without internet, simpler names)
+                  <span className="font-semibold">Private Mode:</span> nothing leaves this device
                 </span>
               </label>
+              {iframePickerFallbackNote && (
+                <p className="text-xs text-slate-500">
+                  Tip: open the{" "}
+                  <a href={window.location.href} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline inline-flex items-center gap-1">
+                    app in its own tab <ExternalLink className="w-3 h-3" />
+                  </a>{" "}
+                  to save straight into your folder.
+                </p>
+              )}
+            </section>
+          ) : (
+            /* Files are in: one clear next step */
+            <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+              <div className="flex items-center gap-3">
+                <CheckCircle2 className="w-6 h-6 text-emerald-600 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-base font-bold text-slate-900 tabular-nums">
+                    {records.length} {records.length === 1 ? "file" : "files"} ready
+                  </p>
+                  <p className="text-xs text-slate-500 tabular-nums truncate">
+                    {[
+                      formatBytes(totalSizeBytes),
+                      health.duplicateCount ? `${health.duplicateCount} ${health.duplicateCount === 1 ? "copy" : "copies"}` : "",
+                      health.oldCount ? `${health.oldCount} old` : "",
+                      health.crypticCount ? `${health.crypticCount} unclear ${health.crypticCount === 1 ? "name" : "names"}` : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                </div>
+              </div>
+              {scanLimitNote && (
+                <p className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">{scanLimitNote}</p>
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleRunFirstAssessment}
+                  className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-bold text-white bg-blue-600 rounded-xl hover:bg-blue-700 cursor-pointer"
+                >
+                  <span>Next: 5 Questions</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={resetOrganizer}
+                  className="px-3 py-3 text-xs font-bold text-slate-500 hover:text-slate-900 cursor-pointer"
+                >
+                  Start over
+                </button>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={privateMode}
+                  onChange={(e) => togglePrivateMode(e.target.checked)}
+                  className="w-4 h-4 accent-blue-600"
+                />
+                <span>
+                  <span className="font-semibold">Private Mode:</span> nothing leaves this device
+                </span>
+              </label>
+              <details className="text-xs text-slate-600">
+                <summary className="cursor-pointer font-bold text-slate-500">See files</summary>
+                <ul className="mt-2 max-h-40 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-lg">
+                  {records.slice(0, 50).map((rec) => (
+                    <li key={rec.meta.id} className="px-3 py-1.5 flex justify-between gap-3">
+                      <span className="truncate">{rec.meta.relativePath}</span>
+                      <span className="text-slate-400 tabular-nums shrink-0">{formatBytes(rec.meta.sizeBytes)}</span>
+                    </li>
+                  ))}
+                  {records.length > 50 && <li className="px-3 py-1.5 text-center text-slate-400">+ {records.length - 50} more</li>}
+                </ul>
+              </details>
+            </section>
+          )}
+
+          {/* Photos only: the one-tap route */}
+          {records.length === 0 && (
+            <button
+              type="button"
+              onClick={startPhotoSort}
+              disabled={!!scanProgress}
+              className="w-full flex items-center gap-3 px-4 py-3 text-left bg-white border border-slate-200 rounded-2xl hover:border-blue-400 disabled:opacity-60 cursor-pointer"
+            >
+              <Images className="w-5 h-5 text-blue-600 shrink-0" />
+              <span className="flex-1 min-w-0">
+                <span className="block text-sm font-bold text-slate-900">
+                  {scanProgress && photoModeRef.current ? "Sorting..." : "Sort My Photos"}
+                </span>
+                <span className="block text-xs text-slate-500">Just photos? One tap: by date, copies set aside.</span>
+              </span>
+              <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
+            </button>
+          )}
+
+          {/* Everything else, out of the way */}
+          <details className="bg-white border border-slate-200 rounded-2xl px-4 py-3 text-sm">
+            <summary className="cursor-pointer font-bold text-slate-700">Options</summary>
+            <div className="pt-3 space-y-4">
               {!privateMode && (
-                <label className="flex items-center justify-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={photoLook}
@@ -1924,359 +1916,114 @@ export function FileOrganizerWorkspace() {
                         /* not saved: fine */
                       }
                     }}
-                    className="w-4 h-4 accent-blue-600"
+                    className="mt-0.5 w-4 h-4 accent-blue-600"
                   />
                   <span>
-                    <span className="font-semibold">Photo name ideas:</span> let the AI look at small previews
-                    of photos with unclear names
+                    <span className="font-semibold">AI photo name ideas</span>{" "}
+                    <span className="px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 text-[10px] font-bold">FREE PREVIEW</span>
+                    <span className="block text-slate-500">The AI looks at small previews of photos with unclear names.</span>
                   </span>
                 </label>
               )}
-
-              {isSmallDevice() ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    photoModeRef.current = false;
-                    filesInputRef.current?.click();
-                  }}
-                  className="inline-flex items-center justify-center gap-2 w-full px-6 py-3.5 text-base font-bold text-white bg-blue-600 rounded-2xl hover:bg-blue-700 active:bg-blue-800 cursor-pointer"
-                >
-                  <Upload className="w-5 h-5" />
-                  <span>Pick Files</span>
-                </button>
-              ) : (
-              <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    photoModeRef.current = false;
-                    void handlePickDeviceFolder();
-                  }}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-600 rounded-xl hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <FolderInput className="w-4 h-4" />
-                  <span>{canSaveIntoFolders() ? "Pick a Folder" : "Select Folder from Device"}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    photoModeRef.current = false;
-                    filesInputRef.current?.click();
-                  }}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-800 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Upload className="w-4 h-4" />
-                  <span>{canSaveIntoFolders() ? "Pick Files Instead" : "Select Multiple Files"}</span>
-                </button>
-              </div>
-              )}
-              {canSaveIntoFolders() ? (
-                <p className="text-sm font-bold text-emerald-700">
-                  Easiest: pick a folder. Your sorted folders are saved right back into it, with nothing
-                  to download or unzip.
-                </p>
-              ) : (
-                !isSmallDevice() && (
-                  <p className="text-xs text-slate-500">
-                    Tip: in Chrome or Edge, your sorted folders are saved straight into your folder.
-                    In this browser they come as one download.
-                  </p>
-                )
-              )}
-
-              {iframePickerFallbackNote && (
-                <p className="text-xs text-slate-500 pt-2">
-                  Tip: Open the{" "}
-                  <a
-                    href={window.location.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-blue-700 underline inline-flex items-center gap-1"
-                  >
-                    app in its own browser tab{" "}
-                    <ExternalLink className="w-3 h-3" />
-                  </a>{" "}
-                  if you want direct in-place folder editing on disk, or
-                  continue right here to download your organized folder ZIP.
-                </p>
-              )}
-            </div>
-
-            {scanProgress && !photoModeRef.current && (
-              <div
-                className="flex items-center gap-2 text-sm text-slate-700"
-                role="status"
-              >
-                <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
-                <span className="tabular-nums">{scanProgress}</span>
-              </div>
-            )}
-
-            {scanLimitNote && !scanProgress && (
-              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs sm:text-sm text-amber-900">
-                {scanLimitNote}
-              </div>
-            )}
-
-            {/* Scanned Files Summary */}
-            {records.length > 0 && !scanProgress && (
-              <div className="pt-4 border-t border-slate-200 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="space-y-0.5">
-                    <div className="text-sm font-semibold text-slate-900">
-                      Ready to Assess: {folderLabel}
-                    </div>
-                    <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums">
-                      <span>{records.length} files detected</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{formatBytes(totalSizeBytes)} total</span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {rootDirHandle
-                          ? "Direct Folder Write Enabled"
-                          : "Safe ZIP Folder Export"}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={resetOrganizer}
-                      className="px-3.5 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
-                    >
-                      Clear
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleRunFirstAssessment}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-slate-900 rounded-xl hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <span>Run First Assessment</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Folder Health snapshot */}
-                <div className="grid grid-cols-3 gap-2 text-center">
-                  <div className="p-3 rounded-xl border border-slate-200">
-                    <div className="text-lg font-bold text-slate-900 tabular-nums">
-                      {health.duplicateCount}
-                    </div>
-                    <div className="text-xs text-slate-600">
-                      Exact copies
-                      {health.duplicateCount > 0 && (
-                        <span className="block text-slate-500 tabular-nums">
-                          {formatBytes(health.duplicateBytes)} wasted
-                        </span>
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-slate-800">Filing Style</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {allStyles.map((s) => (
+                    <span key={s.id} className="inline-flex items-center">
+                      <button
+                        type="button"
+                        onClick={() => chooseStyle(activeStyleId === s.id ? "" : s.id)}
+                        className={`px-2.5 py-1 text-xs font-medium border cursor-pointer ${s.starter ? "rounded-lg" : "rounded-l-lg"} ${
+                          activeStyleId === s.id
+                            ? "bg-blue-600 text-white border-blue-600"
+                            : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                        }`}
+                      >
+                        {s.name}
+                      </button>
+                      {!s.starter && (
+                        <button
+                          type="button"
+                          onClick={() => deleteStyle(s.id)}
+                          aria-label={`Delete ${s.name}`}
+                          className="px-1.5 py-1 text-xs border border-l-0 border-slate-200 rounded-r-lg bg-white text-slate-400 hover:text-red-700 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       )}
-                    </div>
-                  </div>
-                  <div className="p-3 rounded-xl border border-slate-200">
-                    <div className="text-lg font-bold text-slate-900 tabular-nums">
-                      {health.oldCount}
-                    </div>
-                    <div className="text-xs text-slate-600">
-                      Not changed in 1+ year
-                    </div>
-                  </div>
-                  <div className="p-3 rounded-xl border border-slate-200">
-                    <div className="text-lg font-bold text-slate-900 tabular-nums">
-                      {health.crypticCount}
-                    </div>
-                    <div className="text-xs text-slate-600">Unclear names</div>
-                  </div>
-                </div>
-
-                {/* Preview first few scanned files */}
-                <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-48 overflow-y-auto text-xs">
-                  {records.slice(0, 25).map((rec) => (
-                    <div
-                      key={rec.meta.id}
-                      className="px-3.5 py-2 flex items-center justify-between gap-4"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <FileText className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <span className="truncate text-slate-800">
-                          {rec.meta.relativePath}
-                        </span>
-                      </div>
-                      <span className="text-slate-400 font-mono tabular-nums shrink-0">
-                        {formatBytes(rec.meta.sizeBytes)}
-                      </span>
-                    </div>
+                    </span>
                   ))}
-                  {records.length > 25 && (
-                    <div className="px-3.5 py-2 text-slate-500 text-center tabular-nums">
-                      + {records.length - 25} more files included in scan
-                    </div>
-                  )}
                 </div>
               </div>
-            )}
-          </section>
+              <div className="space-y-1.5">
+                <label htmlFor="organizer-command" className="text-xs font-semibold text-slate-800">
+                  Anything special? (optional)
+                </label>
+                <textarea
+                  id="organizer-command"
+                  rows={2}
+                  value={command}
+                  onChange={(e) => setCommand(e.target.value)}
+                  placeholder="e.g. separate invoices by year"
+                  className="w-full p-2.5 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:border-blue-600 resize-y"
+                />
+              </div>
+              <p className="text-xs text-slate-500">
+                {privateMode
+                  ? "Private Mode is on: nothing is sent anywhere."
+                  : photoLook
+                    ? "Your files stay on your device. We send file names, dates, the first line of text files, and small previews of unclear photos to plan your folders."
+                    : "Your files stay on your device. We send only file names, dates and the first line of text files to plan your folders."}
+              </p>
+            </div>
+          </details>
         </div>
       )}
 
-      {/* STAGE: RUNNING FIRST ASSESSMENT */}
+      {/* STAGE: LOOKING AT THE FILES */}
       {stage === "assessing" && (
-        <section className="max-w-3xl mx-auto bg-white border border-slate-200 rounded-2xl p-8 space-y-5">
-          <div className="flex items-center gap-3">
-            <Loader2 className="w-5 h-5 text-blue-600 animate-spin shrink-0" />
-            <div>
-              <div className="text-xs font-medium text-blue-700">
-                Step 1 of 3 · First Assessment
-              </div>
-              <h2 className="text-xl font-bold text-slate-900">
-                Inspecting {records.length} files in &ldquo;{folderLabel}
-                &rdquo;...
-              </h2>
-            </div>
-          </div>
-          <p className="text-sm text-slate-600">
-            Identifying groups of similar files, messy filenames, and preparing
-            5 quick questions for your approval.
-          </p>
-          <div className="space-y-2.5">
-            {[1, 2, 3].map((n) => (
-              <div
-                key={n}
-                className="h-12 bg-slate-100 rounded-xl animate-pulse"
-              />
-            ))}
-          </div>
+        <section className="max-w-xl mx-auto bg-white border border-slate-200 rounded-2xl p-6 flex items-center gap-3">
+          <Loader2 className="w-5 h-5 text-blue-600 animate-spin shrink-0" />
+          <p className="text-sm font-bold text-slate-900 tabular-nums">Looking at your {records.length} files...</p>
         </section>
       )}
 
-      {/* STAGE 2: FIRST ASSESSMENT + 5 CLARIFYING QUESTIONS + EXPLICIT PERMISSION */}
+      {/* STAGE 2: 5 QUESTIONS */}
       {stage === "questions" && (
-        <form
-          onSubmit={handleAgreeAndOrganize}
-          className="max-w-4xl mx-auto space-y-8"
-        >
-          {/* First Assessment Card */}
-          <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6">
-            <div className="space-y-2 pb-5 border-b border-slate-200">
-              <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums">
-                <span>First Assessment Complete</span>
-                <span aria-hidden="true">·</span>
-                <span>{records.length} files analyzed</span>
-                <span aria-hidden="true">·</span>
-                <span>{proposedCategories.length} similar groups found</span>
-              </div>
-              <h2 className="text-2xl font-bold text-slate-900">
-                Here is what we found in &ldquo;{folderLabel}&rdquo;
-              </h2>
-              <p className="text-sm sm:text-base text-slate-700 leading-relaxed">
-                {overviewSummary}
-              </p>
+        <form onSubmit={handleAgreeAndOrganize} className="max-w-xl mx-auto">
+          <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
+            <div className="space-y-1">
+              <h2 className="text-xl font-bold text-slate-900">5 quick questions</h2>
+              <p className="text-sm text-slate-600">Tap an answer, or type your own. The first one is picked for you.</p>
+              {offlineReason && (
+                <p role="status" className="text-xs text-slate-500">
+                  {offlineReason === "private"
+                    ? "Private Mode: everything stays on your device."
+                    : "Working offline: built-in rules on your device, simpler name ideas."}
+                </p>
+              )}
             </div>
 
-            {offlineReason && (
-              <div
-                role="status"
-                className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm text-slate-700"
-              >
-                {offlineReason === 'private'
-                  ? 'Private Mode: everything is being sorted on your device. Nothing is sent over the internet.'
-                  : "Working offline: we couldn't reach the server, so we're using built-in rules on your device. Names will be simpler, and nothing is sent over the internet."}
-              </div>
-            )}
-
-            {detectedPatterns.length > 0 && (
-              <div className="space-y-2">
-                <h3 className="text-xs font-semibold text-slate-700">
-                  Patterns Detected
-                </h3>
-                <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs sm:text-sm text-slate-700">
-                  {detectedPatterns.map((pat, i) => (
-                    <li key={i} className="flex items-start gap-2">
-                      <span className="text-blue-600 font-bold">·</span>
-                      <span>{pat}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {proposedCategories.length > 0 && (
-              <div className="space-y-2.5">
-                <h3 className="text-xs font-semibold text-slate-700">
-                  Proposed Category Folders of Similar Files
-                </h3>
-                <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl">
-                  {proposedCategories.map((cat) => (
-                    <div
-                      key={cat.name}
-                      className="px-4 py-3 flex items-center justify-between gap-4"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-slate-900">
-                          {cat.name}
-                        </div>
-                        <div className="text-xs text-slate-600">
-                          {cat.description}
-                        </div>
-                      </div>
-                      <span className="text-xs font-mono tabular-nums text-slate-500 whitespace-nowrap shrink-0">
-                        ~{cat.estimatedCount} files
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </section>
-
-          {/* 5 Clarifying Questions */}
-          <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6">
-            <div className="space-y-1 pb-4 border-b border-slate-200">
-              <div className="text-xs font-medium text-blue-700">
-                Step 2 of 3 · Your Preferences
-              </div>
-              <h2 className="text-xl font-bold text-slate-900">
-                Answer 5 Quick Questions Before We Organize
-              </h2>
-              <p className="text-sm text-slate-600">
-                Click any suggested option or type your own preference so your
-                files are sorted the way you want. Your files keep their own names:
-                we only suggest better ones, and you choose.
-              </p>
-            </div>
-
-            <div className="divide-y divide-slate-200">
+            <ol className="space-y-5">
               {questions.map((q, idx) => (
-                <div key={q.id} className="py-5 first:pt-1 last:pb-1 space-y-3">
-                  <div className="space-y-0.5">
-                    <label
-                      htmlFor={`question-${q.id}`}
-                      className="text-sm sm:text-base font-semibold text-slate-900 block"
-                    >
-                      <span className="font-mono text-xs tabular-nums text-blue-700 mr-2">
-                        0{idx + 1}.
-                      </span>
-                      {q.question}
-                    </label>
-                    <p className="text-xs text-slate-500">{q.whyItMatters}</p>
-                  </div>
-
-                  {/* Quick-choice option buttons */}
-                  <div className="flex flex-wrap gap-2">
+                <li key={q.id} className="space-y-2">
+                  <label htmlFor={`question-${q.id}`} className="block text-sm font-bold text-slate-900">
+                    <span className="text-blue-600 tabular-nums mr-1.5">{idx + 1}.</span>
+                    {q.question}
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
                     {q.suggestedOptions.map((opt) => {
                       const isSelected = answers[q.id] === opt;
                       return (
                         <button
                           key={opt}
                           type="button"
-                          onClick={() =>
-                            setAnswers((prev) => ({ ...prev, [q.id]: opt }))
-                          }
-                          className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                          onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: opt }))}
+                          aria-pressed={isSelected}
+                          className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors cursor-pointer ${
                             isSelected
                               ? "bg-blue-600 text-white border-blue-600"
-                              : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                              : "bg-white text-slate-700 border-slate-300 hover:border-blue-400"
                           }`}
                         >
                           {opt}
@@ -2284,198 +2031,137 @@ export function FileOrganizerWorkspace() {
                       );
                     })}
                   </div>
-
-                  {/* Custom answer input */}
                   <input
                     id={`question-${q.id}`}
                     type="text"
-                    value={answers[q.id] ?? ""}
+                    value={q.suggestedOptions.includes(answers[q.id] ?? "") ? "" : (answers[q.id] ?? "")}
                     onChange={(e) =>
-                      setAnswers((prev) => ({
-                        ...prev,
-                        [q.id]: e.target.value,
-                      }))
+                      setAnswers((prev) => ({ ...prev, [q.id]: e.target.value || q.suggestedOptions[0] || "" }))
                     }
-                    placeholder="Or type your own answer here..."
-                    className="w-full px-3.5 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600"
+                    placeholder="Or type your own answer"
+                    className="w-full px-3 py-1.5 text-sm bg-slate-50 border border-slate-200 rounded-lg placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-blue-600"
                   />
-                </div>
+                </li>
               ))}
-            </div>
+            </ol>
 
-            {/* Save answers as a reusable Filing Style */}
-            <div className="pt-5 border-t border-slate-200 space-y-2">
-              <label
-                htmlFor="style-name"
-                className="text-xs font-semibold text-slate-800 block"
+            <label className="flex items-start gap-2.5 text-xs text-slate-600 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={userAgreedToOrganize}
+                onChange={(e) => setUserAgreedToOrganize(e.target.checked)}
+                className="mt-0.5 w-4 h-4 accent-blue-600"
+              />
+              <span>
+                <strong className="text-slate-900">I agree to these 5 answers</strong> and the{" "}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    window.dispatchEvent(new CustomEvent("prospers:open", { detail: "terms" }));
+                  }}
+                  className="underline text-blue-700 cursor-pointer"
+                >
+                  Terms
+                </button>
+                . Nothing is renamed or deleted unless I choose it.
+              </span>
+            </label>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setStage("select")}
+                className="px-3 py-3 text-xs font-bold text-slate-500 hover:text-slate-900 cursor-pointer"
               >
-                Save these answers for next time{" "}
-                <span className="font-normal text-slate-500">(optional)</span>
-              </label>
-              <div className="flex flex-wrap gap-2">
-                <input
-                  id="style-name"
-                  type="text"
-                  value={styleNameDraft}
-                  onChange={(e) => setStyleNameDraft(e.target.value)}
-                  placeholder='Name it, e.g. "Home Downloads"'
-                  className="flex-1 min-w-[200px] px-3.5 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600"
-                />
-                <button
-                  type="button"
-                  onClick={saveCurrentAsStyle}
-                  disabled={!styleNameDraft.trim()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-45 cursor-pointer"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>Save Filing Style</span>
-                </button>
-              </div>
-              {styleSavedNote && (
-                <p className="text-xs text-emerald-700">{styleSavedNote}</p>
-              )}
+                Back
+              </button>
+              <button
+                type="submit"
+                disabled={!userAgreedToOrganize || !allFiveAnswered}
+                className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-bold text-white bg-blue-600 rounded-xl hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <span>Organize My Files</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
             </div>
 
-            {/* Explicit Agreement & Permission Gate */}
-            <div className="pt-5 border-t border-slate-200 space-y-4">
-              <label className="flex items-start gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={userAgreedToOrganize}
-                  onChange={(e) => setUserAgreedToOrganize(e.target.checked)}
-                  className="mt-0.5 w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-                />
-                <span className="text-xs sm:text-sm text-slate-800 leading-relaxed">
-                  <strong>
-                    I agree to these 5 answers and grant permission
-                  </strong>{" "}
-                  for Prospers Solutions to search through my selected file
-                  list, group similar items into category folders, and suggest
-                  clearer names (nothing is renamed unless I choose it).
-                </span>
-              </label>
-
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <button
-                  type="button"
-                  onClick={() => setStage("select")}
-                  className="px-4 py-2.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer"
-                >
-                  Change Selected Files
-                </button>
-                <button
-                  type="submit"
-                  disabled={!userAgreedToOrganize || !allFiveAnswered}
-                  className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-semibold text-white bg-blue-600 rounded-xl hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <span>Agree &amp; Organize My Files</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
+            <details className="text-xs text-slate-600 border-t border-slate-100 pt-3">
+              <summary className="cursor-pointer font-bold text-slate-500">What we found · save these answers</summary>
+              <div className="pt-3 space-y-3">
+                {overviewSummary && <p>{overviewSummary}</p>}
+                {detectedPatterns.length > 0 && (
+                  <ul className="list-disc pl-4 space-y-0.5">
+                    {detectedPatterns.map((pat, i) => (
+                      <li key={i}>{pat}</li>
+                    ))}
+                  </ul>
+                )}
+                {proposedCategories.length > 0 && (
+                  <p className="text-slate-500">
+                    Likely folders: {proposedCategories.map((c) => `${c.name} (~${c.estimatedCount})`).join(", ")}
+                  </p>
+                )}
+                <div className="flex gap-2">
+                  <input
+                    id="style-name"
+                    type="text"
+                    value={styleNameDraft}
+                    onChange={(e) => setStyleNameDraft(e.target.value)}
+                    placeholder='Save answers as, e.g. "Home Downloads"'
+                    className="flex-1 min-w-0 px-3 py-1.5 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={saveCurrentAsStyle}
+                    disabled={!styleNameDraft.trim()}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-45 cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    Save
+                  </button>
+                </div>
+                {styleSavedNote && <p className="text-emerald-700">{styleSavedNote}</p>}
               </div>
-            </div>
+            </details>
           </section>
         </form>
       )}
 
-      {/* STAGE: AGENT WORKING ON CATEGORIZATION & RENAMING */}
+      {/* STAGE: SORTING */}
       {stage === "organizing" && (
-        <section className="max-w-3xl mx-auto bg-white border border-slate-200 rounded-2xl p-8 space-y-5">
-          <div className="flex items-center gap-3">
-            <Loader2 className="w-5 h-5 text-blue-600 animate-spin shrink-0" />
-            <div>
-              <div className="text-xs font-medium text-blue-700">
-                Step 3 of 3 · Sorting Your Files
-              </div>
-              <h2 className="text-xl font-bold text-slate-900">
-                Sorting {records.length} files into similar folders &amp;
-                cleaning filenames...
-              </h2>
-            </div>
-          </div>
-          <p className="text-sm text-slate-600">
-            Applying your 5 answers, verifying file extensions stay intact, and
-            checking for duplicate naming collisions.
-          </p>
-          <div className="space-y-2.5">
-            {[1, 2, 3, 4].map((n) => (
-              <div
-                key={n}
-                className="h-12 bg-slate-100 rounded-xl animate-pulse"
-              />
-            ))}
-          </div>
+        <section className="max-w-xl mx-auto bg-white border border-slate-200 rounded-2xl p-6 flex items-center gap-3">
+          <Loader2 className="w-5 h-5 text-blue-600 animate-spin shrink-0" />
+          <p className="text-sm font-bold text-slate-900 tabular-nums">Sorting your {records.length} files...</p>
         </section>
       )}
 
       {/* STAGE 3: REVIEW & APPLY ORGANIZED FOLDERS */}
       {stage === "review" && (
-        <div className="space-y-6">
-          <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6">
-            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-6 border-b border-slate-200">
-              <div className="space-y-2 max-w-2xl">
-                <div className="flex items-center gap-2 text-xs text-emerald-700 font-medium tabular-nums">
-                  <span>{photoRun ? "Step 2 of 2" : "Step 3 of 3"} · Ready to save</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{approvedCount} files selected</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{folderCount} folders</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{renamedCount} renamed</span>
-                </div>
-                <h2 className="text-2xl font-bold text-slate-900">
-                  {photoRun ? "Your photos are sorted. Take a look." : "Your files are sorted. Take a look."}
-                </h2>
-                {photoRun && photoBatch && (
-                  <p className="text-sm font-bold text-blue-700 tabular-nums">
-                    Photos {((photoBatch.part - 1) * PHOTO_BATCH + 1).toLocaleString()}–
-                    {Math.min(photoBatch.part * PHOTO_BATCH, photoBatch.total).toLocaleString()} of{" "}
-                    {photoBatch.total.toLocaleString()} · Part {photoBatch.part} of {photoBatch.parts}
-                  </p>
-                )}
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  {planSummary}
-                </p>
-                <p className="text-sm font-bold text-blue-700">
-                  Move anything you like. When it looks right, tap {photoRun ? "Save" : "Save Everything"} at the bottom.
-                </p>
-              </div>
+        <div className="space-y-4">
+          <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4">
+            <div className="space-y-1">
+              <h2 className="text-xl font-bold text-slate-900">
+                {photoRun ? "Your photos are sorted" : "Your files are sorted"}
+              </h2>
+              <p className="text-sm text-slate-600 tabular-nums">
+                {photoRun && photoBatch
+                  ? `Photos ${((photoBatch.part - 1) * PHOTO_BATCH + 1).toLocaleString()}–${Math.min(photoBatch.part * PHOTO_BATCH, photoBatch.total).toLocaleString()} of ${photoBatch.total.toLocaleString()} · `
+                  : ""}
+                {approvedCount} {approvedCount === 1 ? "file" : "files"} in {folderCount}{" "}
+                {folderCount === 1 ? "folder" : "folders"}. Move anything, then tap Save.
+              </p>
+              {planSummary && (
+                <details className="text-xs text-slate-500">
+                  <summary className="cursor-pointer font-bold">Details</summary>
+                  <p className="pt-1">{planSummary}</p>
+                </details>
+              )}
             </div>
 
-            {/* SORT MY PHOTOS: optional AI name ideas. Nothing is sent unless the user taps the button. */}
-            {photoRun && (
-              <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-4 bg-violet-50 border border-violet-200 rounded-xl">
-                <Sparkles className="w-5 h-5 text-violet-600 shrink-0 hidden sm:block" aria-hidden="true" />
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-bold text-slate-900">
-                    {photoAi.state === "idle" ? "Want names that say what's in each photo?" : photoAi.note}
-                  </p>
-                  {photoAi.state === "idle" && (
-                    <p className="text-xs text-slate-600">
-                      {privateMode
-                        ? "Turn off Private Mode first. Then the AI can look at small previews of your photos."
-                        : "Optional: the AI looks at small previews of these photos (nothing else is sent) and suggests names like \"Houseplant new leaf\". You choose which to use."}
-                    </p>
-                  )}
-                </div>
-                {(photoAi.state === "idle" || photoAi.state === "error") && (
-                  <button
-                    type="button"
-                    disabled={privateMode}
-                    onClick={() => void getAiPhotoIdeas()}
-                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-violet-600 hover:bg-violet-700 disabled:opacity-45 rounded-xl cursor-pointer shrink-0"
-                  >
-                    <Sparkles className="w-4 h-4" />
-                    <span>{photoAi.state === "error" ? "Try Again" : "Get AI Name Ideas"}</span>
-                  </button>
-                )}
-                {photoAi.state === "working" && <Loader2 className="w-5 h-5 text-violet-600 animate-spin shrink-0" />}
-              </div>
-            )}
-
-            {/* NAME IDEAS: Prospers never renames on its own. It recommends, the user decides. */}
+            {/* NAME IDEAS (+ optional AI ideas for photos): one slim line. Nothing is renamed unless chosen. */}
             {(() => {
               const ideas = operations.filter((o) => o.approved && o.suggestedName);
-              if (ideas.length === 0) return null;
               const using = ideas.filter((o) => o.newFileName === o.suggestedName).length;
               const setAllIdeas = (use: boolean) =>
                 setOperations((prev) =>
@@ -2485,40 +2171,50 @@ export function FileOrganizerWorkspace() {
                       : o,
                   ),
                 );
+              const showAi = photoRun && !privateMode;
+              if (ideas.length === 0 && !showAi) return null;
               return (
-                <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-4 bg-amber-50 border border-amber-200 rounded-xl">
-                  <Lightbulb className="w-5 h-5 text-amber-600 shrink-0 hidden sm:block" aria-hidden="true" />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-bold text-slate-900 tabular-nums">
-                      {using === 0
-                        ? `We have name ideas for ${ideas.length} ${ideas.length === 1 ? "file" : "files"}.`
-                        : `Using name ideas for ${using} of ${ideas.length} ${ideas.length === 1 ? "file" : "files"}.`}
-                    </p>
-                    <p className="text-xs text-slate-600">
-                      Your files keep their own names unless you pick an idea. Tap Use on any file, or type your
-                      own name in the List view.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2 shrink-0">
-                    {using < ideas.length && (
-                      <button
-                        type="button"
-                        onClick={() => setAllIdeas(true)}
-                        className="px-4 py-2 text-sm font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-xl cursor-pointer"
-                      >
-                        Use all name ideas
-                      </button>
-                    )}
-                    {using > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setAllIdeas(false)}
-                        className="px-4 py-2 text-sm font-bold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl cursor-pointer"
-                      >
-                        Keep all own names
-                      </button>
-                    )}
-                  </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs">
+                  <Lightbulb className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
+                  <span className="flex-1 min-w-[10rem] text-slate-800 tabular-nums">
+                    {photoAi.state === "working" || photoAi.state === "error" || photoAi.state === "done"
+                      ? photoAi.note
+                      : ideas.length === 0
+                        ? "Want names that say what's in each photo?"
+                        : using === 0
+                          ? `Name ideas for ${ideas.length} ${ideas.length === 1 ? "file" : "files"}. Your names stay unless you pick one.`
+                          : `Using ${using} of ${ideas.length} name ideas.`}
+                  </span>
+                  {ideas.length > 0 && using < ideas.length && (
+                    <button
+                      type="button"
+                      onClick={() => setAllIdeas(true)}
+                      className="px-3 py-1.5 font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-lg cursor-pointer"
+                    >
+                      Use all name ideas
+                    </button>
+                  )}
+                  {using > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setAllIdeas(false)}
+                      className="px-3 py-1.5 font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
+                    >
+                      Keep all own names
+                    </button>
+                  )}
+                  {showAi && (photoAi.state === "idle" || photoAi.state === "error") && (
+                    <button
+                      type="button"
+                      onClick={() => void getAiPhotoIdeas()}
+                      title="The AI looks at small previews of these photos and suggests names. Free preview: may become a paid feature."
+                      className="inline-flex items-center gap-1 px-3 py-1.5 font-bold text-white bg-violet-600 hover:bg-violet-700 rounded-lg cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>{photoAi.state === "error" ? "Try Again" : "Get AI Name Ideas"}</span>
+                    </button>
+                  )}
+                  {photoAi.state === "working" && <Loader2 className="w-4 h-4 text-violet-600 animate-spin" />}
                 </div>
               );
             })()}
@@ -2545,16 +2241,12 @@ export function FileOrganizerWorkspace() {
                   <button
                     type="button"
                     onClick={() => setAll(!allOn)}
-                    className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold rounded-xl border transition-colors cursor-pointer ${
-                      allOn
-                        ? "bg-blue-600 text-white border-blue-600 hover:bg-blue-700"
-                        : "bg-white text-slate-900 border-slate-300 hover:bg-slate-50"
-                    }`}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-700 hover:text-blue-900 cursor-pointer"
                   >
-                    <Check className="w-4 h-4" />
-                    <span>{allOn ? "All Selected · Tap to Clear" : `Select All (${Math.min(inView.length, photoRun ? PHOTO_BATCH : inView.length)})`}</span>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{allOn ? "Clear all" : `Select all (${Math.min(inView.length, photoRun ? PHOTO_BATCH : inView.length)})`}</span>
                   </button>
-                  <span className="text-sm font-bold text-slate-700 tabular-nums">
+                  <span className="text-xs text-slate-500 tabular-nums">
                     {approvedCount.toLocaleString()} selected
                     {photoRun ? ` · up to ${PHOTO_BATCH} at a time` : ""}
                   </span>
@@ -2763,7 +2455,7 @@ export function FileOrganizerWorkspace() {
           </section>
 
           {/* Room so the pinned Save bar never covers the last folder */}
-          <div className="h-36 sm:h-28" aria-hidden="true" />
+          <div className="h-20" aria-hidden="true" />
 
           {/* THE FINISH STEP: always on screen, one big button that says where files will go */}
           <div
@@ -2830,42 +2522,43 @@ export function FileOrganizerWorkspace() {
               </div>
             )}
 
-            <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-3 flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-5">
+            <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-3">
               <div className="flex-1 min-w-0">
                 {errorMessage ? (
-                  <p className="text-sm font-bold text-red-700">{errorMessage}</p>
+                  <p className="text-xs font-bold text-red-700">{errorMessage}</p>
                 ) : (
                   <>
-                    <p className="text-base font-bold text-slate-900">Looks good?</p>
-                    <p className="text-xs sm:text-sm text-slate-600 tabular-nums">
+                    <p className="text-sm font-bold text-slate-900 tabular-nums">
                       {approvedCount === 0
-                        ? "Pick at least one file to save."
-                        : `${approvedCount.toLocaleString()} ${photoRun ? (approvedCount === 1 ? "photo" : "photos") : approvedCount === 1 ? "file" : "files"} into ${folderCount} ${folderCount === 1 ? "folder" : "folders"} · ` +
-                          (rootDirHandle && !photoRun
-                            ? `saves into a new folder inside "${folderLabel}"`
-                            : photoRun && photoSaveRef.current
-                              ? `saves into "${photoSaveRef.current.runFolder}" with the others`
-                              : canSaveIntoFolders()
-                                ? "you'll choose which folder to save them in"
-                                : isPhoneApp()
-                              ? `saves to Documents › ${PHONE_SAVE_FOLDER}`
-                              : "downloads to this device") +
-                          " · your originals stay safe"}
+                        ? "Pick at least one file"
+                        : `${approvedCount.toLocaleString()} ${photoRun ? (approvedCount === 1 ? "photo" : "photos") : approvedCount === 1 ? "file" : "files"} · ${folderCount} ${folderCount === 1 ? "folder" : "folders"}`}
+                    </p>
+                    <p className="text-xs text-slate-500 truncate">
+                      {rootDirHandle && !photoRun
+                        ? `Saves into a new folder in "${folderLabel}"`
+                        : photoRun && photoSaveRef.current
+                          ? "Saves with your other sorted photos"
+                          : canSaveIntoFolders()
+                            ? "You'll pick where to save"
+                            : isPhoneApp()
+                              ? `Saves to Documents › ${PHONE_SAVE_FOLDER}`
+                              : "Downloads to this device"}
+                      {" · originals stay safe"}
                     </p>
                   </>
                 )}
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => void saveEverything()}
                   disabled={approvedCount === 0 || isBuildingZip}
-                  className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2.5 px-8 py-4 text-base sm:text-lg font-bold text-white bg-emerald-600 rounded-2xl hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-45 transition-colors cursor-pointer shadow-sm"
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-emerald-600 rounded-xl hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-45 transition-colors cursor-pointer"
                 >
                   {isBuildingZip ? (
-                    <Loader2 className="w-5 h-5 animate-spin" />
+                    <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
-                    <CheckCircle2 className="w-5 h-5" />
+                    <CheckCircle2 className="w-4 h-4" />
                   )}
                   <span className="tabular-nums whitespace-nowrap">
                     {isBuildingZip
@@ -2874,7 +2567,7 @@ export function FileOrganizerWorkspace() {
                         : "Saving..."
                       : photoRun
                         ? `Save ${approvedCount.toLocaleString()} ${approvedCount === 1 ? "Photo" : "Photos"}`
-                        : "Save Everything"}
+                        : "Save"}
                   </span>
                 </button>
                 <button
@@ -2883,7 +2576,7 @@ export function FileOrganizerWorkspace() {
                   aria-expanded={showMoreSave}
                   className="shrink-0 text-xs font-bold text-slate-600 hover:text-slate-900 underline underline-offset-2 cursor-pointer"
                 >
-                  {showMoreSave ? "Close" : "Other ways"}
+                  {showMoreSave ? "Close" : "More"}
                 </button>
               </div>
             </div>
@@ -2912,7 +2605,7 @@ export function FileOrganizerWorkspace() {
           </div>
           <div className="space-y-2">
             <h2 className="text-2xl font-bold text-slate-900">
-              {photoRun ? "Saved!" : "Folders Organized & Ready"}
+              Saved!
             </h2>
             <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
               {appliedSummaryMessage}

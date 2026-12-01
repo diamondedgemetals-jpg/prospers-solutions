@@ -167,7 +167,7 @@ export function FolderBoard({ operations, setOperations, maxApproved = Infinity,
           <span>Drag any file into a folder. On a phone, tap files, then tap the folder.</span>
         </p>
       ) : (
-        <div className="sticky top-2 z-10 flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-blue-600 text-white rounded-xl shadow-lg">
+        <div style={{ top: "calc(var(--hdr, 0px) + 8px)" }} className="sticky z-10 flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-blue-600 text-white rounded-xl shadow-lg">
           <span className="text-sm font-bold tabular-nums">
             {picked.size} {picked.size === 1 ? "file" : "files"} picked · Now tap a folder to move{" "}
             {picked.size === 1 ? "it" : "them"}

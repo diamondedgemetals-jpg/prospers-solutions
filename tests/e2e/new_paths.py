@@ -44,7 +44,7 @@ with sync_playwright() as p:
       const dir = await window.showDirectoryPicker();            // fills the stand-in folder
       const item = { kind: 'file', getAsFileSystemHandle: async () => dir, webkitGetAsEntry: () => null };
       const dt = { items: [item], files: [], types: ['Files'] };
-      const zone = [...document.querySelectorAll('div')].find(d => d.className.includes('border-dashed') && d.textContent.includes('drag it here'));
+      const zone = [...document.querySelectorAll('section')].find(d => d.className.includes('border-dashed'));
       const ev = new Event('drop', { bubbles: true, cancelable: true }); Object.defineProperty(ev, 'dataTransfer', { value: dt });
       zone.dispatchEvent(ev);
     }""")
@@ -54,10 +54,10 @@ with sync_playwright() as p:
     answer_and_organize(pg)
     bar = pg.locator('div.fixed.bottom-0').inner_text().replace('\n', ' | ')
     print('(C1) dropped folder, save bar:', bar[:150])
-    pg.get_by_role('button', name='Save Everything').click(); pg.get_by_text('Where are my files?').wait_for(timeout=30000)
+    pg.get_by_role('button', name='Save', exact=True).click(); pg.get_by_text('Where are my files?').wait_for(timeout=30000)
     run = [t for t in opfs_tree(pg, 'Business') if t[0].startswith(OURS)]
     print(f'(C1) saved back into the dropped folder: {len([r for r in run if "/_Undo/" not in r[0]])} files')
-    ok['C1 Chrome folder drop'] = 'inside "Business"' in bar and len([r for r in run if '/_Undo/' not in r[0]]) == 15
+    ok['C1 Chrome folder drop'] = 'in "Business"' in bar and len([r for r in run if '/_Undo/' not in r[0]]) == 15
     pg.close()
 
     # (C2) Safari/Firefox style: dropped folder read entry by entry (in small batches), then ZIP
@@ -80,7 +80,7 @@ with sync_playwright() as p:
       const entry = make('Business', tree);
       const item = { kind: 'file', webkitGetAsEntry: () => entry };
       const dt = { items: [item], files: [], types: ['Files'] };
-      const zone = [...document.querySelectorAll('div')].find(d => d.className.includes('border-dashed') && d.textContent.includes('File Explorer'));
+      const zone = [...document.querySelectorAll('section')].find(d => d.className.includes('border-dashed'));
       const ev = new Event('drop', { bubbles: true, cancelable: true }); Object.defineProperty(ev, 'dataTransfer', { value: dt });
       zone.dispatchEvent(ev);
     }""", files)
@@ -88,7 +88,7 @@ with sync_playwright() as p:
     pg.get_by_text('Private Mode:').click()
     answer_and_organize(pg)
     with pg.expect_download() as d:
-        pg.get_by_role('button', name='Save Everything').click()
+        pg.get_by_role('button', name='Save', exact=True).click()
     import zipfile, io
     z = zipfile.ZipFile(io.BytesIO(open(d.value.path(), 'rb').read()))
     got = sorted(hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist() if not n.endswith('/') and not n.startswith(('_Organization', 'Read me')))
@@ -106,16 +106,16 @@ with sync_playwright() as p:
     go_organizer(pg)
     pg.locator('input[type=file]').nth(1).set_input_files(sorted(f'{DATA}/u1-Downloads/{i["rel"]}' for i in inventory(f'{DATA}/u1-Downloads') if '/' not in i['rel'] and not i['rel'].startswith('.')))
     pg.get_by_text('Private Mode:').click(); answer_and_organize(pg)
-    pg.get_by_role('button', name='Save Everything').click(); pg.wait_for_timeout(1500)
-    still = pg.get_by_role('button', name='Save Everything').is_visible() and pg.get_by_text('Where are my files?').count() == 0
+    pg.get_by_role('button', name='Save', exact=True).click(); pg.wait_for_timeout(1500)
+    still = pg.get_by_role('button', name='Save', exact=True).is_visible() and pg.get_by_text('Where are my files?').count() == 0
     print('(D) closed the "where to save" window: still on the review screen, nothing saved:', still)
     ok['D cancel does nothing'] = still
-    pg.get_by_role('button', name='Save Everything').click(); pg.get_by_text('Where are my files?').wait_for(timeout=30000)
+    pg.get_by_role('button', name='Save', exact=True).click(); pg.get_by_text('Where are my files?').wait_for(timeout=30000)
     first = opfs_tree(pg, 'SaveHere')
     n = len([t for t in first if t[0].startswith(OURS) and '/_Undo/' not in t[0]])
     # (F) save again straight away: must get its own "(2)" folder, never mix into the first
     pg.get_by_role('button', name='Back to File List').click()
-    pg.get_by_role('button', name='Save Everything').click(); pg.get_by_text('Where are my files?').wait_for(timeout=30000)
+    pg.get_by_role('button', name='Save', exact=True).click(); pg.get_by_text('Where are my files?').wait_for(timeout=30000)
     folders = sorted({t[0].split('/')[0] for t in opfs_tree(pg, 'SaveHere') if t[0].startswith(OURS)})
     print('(F) two saves in a row made these folders:', folders)
     ok['F second save gets its own folder'] = len(folders) == 2 and folders[1] == folders[0] + ' (2)'

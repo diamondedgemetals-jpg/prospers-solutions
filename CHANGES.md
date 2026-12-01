@@ -1,3 +1,20 @@
+# Sleeker, more guided organizer + Help + Terms (Nov 30, 2026)
+
+**Why:** Paul tested 1.5: buttons too big, too much reading, not obvious where to go next.
+
+- **One clear path:** Organizer > **Upload Files** (or **Upload a Folder** on a computer) > **Next: 5 Questions** > **Organize My Files** > **Save**. Extra choices (Filing Style, notes, AI photo ideas) are tucked under **Options**.
+- **Less reading:** short headings, one-line hints, details hidden in fold-outs ("See files", "What we found", "Details").
+- **Slimmer buttons and bars:** the old 40px phone rule is gone; the Save bar is one thin row ("Save" + "More"). Touch screens still get at least 32px per button so a thumb can hit it.
+- **Save works on phones:** the app can save to Documents > Prospers on older Android phones (Android 9-10) too.
+- **Help page** rewritten: 5 steps plus answers to common questions (deleted files? copies? undo? what's sent? where saved? limits).
+- **Terms and Conditions** page (footer + questions screen): name and logo belong to the owner, files stay yours, AI can be wrong, free now with paid plans later, BC law. Should be checked by a lawyer before charging money.
+- **AI photo name ideas** are marked **Free preview** (may become a paid feature).
+- Fixes: the "files picked" bar now sits under the top bar instead of behind it; every page opens at the top.
+- Phone copy: version 1.6.
+- **Tested:** 8 mock-user checks, 7 new-path checks, phone check on 3 screen sizes (0 problems), Help/Terms on a phone, no page errors.
+
+---
+
 # Sort My Photos: optional AI name ideas (Nov 30, 2026)
 
 - Sort My Photos stays fully on the device by default (one tap, nothing sent).

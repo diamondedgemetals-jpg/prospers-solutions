@@ -1,3 +1,4 @@
+import re
 """Walk every screen on phone sizes (Android Chrome + iPhone Safari engine) and report layout problems."""
 import glob, json, re, sys
 from playwright.sync_api import sync_playwright
@@ -60,16 +61,16 @@ def run(p, dev, engine, w, h, ua):
     pg = ctx.new_page(); pg.on('pageerror', lambda e: print(dev, 'PAGE ERROR', e))
     pg.goto(APP); pg.wait_for_timeout(800)
     check(pg, dev, '1-research')
-    pg.get_by_text('Device File Organizer').first.click(); pg.wait_for_timeout(500)
+    pg.locator('button:visible').filter(has_text=re.compile(r'^(Device File Organizer|Organizer)$')).first.click(); pg.wait_for_timeout(500)
     check(pg, dev, '2-organizer-start')
     files = sorted(glob.glob(f'{DATA}/u1-Downloads/*.*')) + sorted(glob.glob(f'{DATA}/u3-Photos/*'))[:4]
     pg.locator('input[type=file]').nth(1).set_input_files(files)
     pg.get_by_text('Private Mode:').wait_for(timeout=20000); pg.get_by_text('Private Mode:').click()
     check(pg, dev, '3-scanned')
-    pg.get_by_text('Run First Assessment').click(); pg.get_by_text('I agree to these 5 answers').wait_for(timeout=20000)
+    pg.get_by_role('button', name=re.compile('Next: 5 Questions')).click(); pg.get_by_text('I agree to these 5 answers').wait_for(timeout=20000)
     check(pg, dev, '4-questions')
-    pg.get_by_text('I agree to these 5 answers').click(); pg.get_by_role('button', name='Agree & Organize My Files').click()
-    pg.get_by_role('button', name='Save Everything').wait_for(timeout=20000)
+    pg.get_by_text('I agree to these 5 answers').click(); pg.get_by_role('button', name='Organize My Files').click()
+    pg.get_by_role('button', name='Save', exact=True).wait_for(timeout=20000)
     check(pg, dev, '5-review-folders')
     # pick a file: the "now tap a folder" bar must be visible, not under the top bar
     pg.locator('li span.font-mono').first.tap(); pg.wait_for_timeout(300)
@@ -82,16 +83,16 @@ def run(p, dev, engine, w, h, ua):
     else:
         REPORT[dev]['6-file-picked'].append("tapping a file didn't pick it")
     pg.get_by_role('button', name='Cancel').tap()
-    pg.get_by_role('button', name='Other ways').tap(); pg.wait_for_timeout(300)
+    pg.get_by_role('button', name='More').tap(); pg.wait_for_timeout(300)
     check(pg, dev, '7-other-ways'); pg.get_by_role('button', name='Close').tap()
     pg.get_by_role('tab', name='List').tap(); pg.wait_for_timeout(300)
     check(pg, dev, '8-review-list')
     pg.get_by_role('tab', name='Folders').tap()
     with pg.expect_download():
-        pg.get_by_role('button', name='Save Everything').tap()
+        pg.get_by_role('button', name='Save', exact=True).tap()
     pg.get_by_text('Where are my files?').wait_for(timeout=20000)
     check(pg, dev, '9-done')
-    pg.goto(APP); pg.get_by_text('Device File Organizer').first.click(); pg.wait_for_timeout(500)
+    pg.goto(APP); pg.locator('button:visible').filter(has_text=re.compile(r'^(Device File Organizer|Organizer)$')).first.click(); pg.wait_for_timeout(500)
     with pg.expect_file_chooser() as fc: pg.get_by_role('button', name='Sort My Photos').tap()
     fc.value.set_files(sorted(glob.glob(f'{DATA}/u3-Photos/*')))
     pg.get_by_role('button', name=re.compile(r'Save \d+ Photo')).wait_for(timeout=30000)
