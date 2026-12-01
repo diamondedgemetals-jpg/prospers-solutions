@@ -1518,7 +1518,7 @@ export default function App() {
                 <p className="text-sm text-slate-600 leading-relaxed">
                   Select any messy folder or batch of files from your computer. The agent runs an
                   initial assessment, asks <strong>5 quick questions</strong> about how you want
-                  similar items grouped and renamed, waits for your agreement, and either applies
+                  similar items grouped (and suggests clearer names you can choose), waits for your agreement, and either applies
                   changes directly to your folder or packages a clean organized ZIP.
                 </p>
                 <button

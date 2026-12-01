@@ -1,3 +1,14 @@
+# Name ideas you choose (Prospers no longer renames on its own) (Nov 30, 2026)
+
+- **Every file keeps its own name by default.** Prospers still sorts files into folders and sets copies aside, but it never changes a name unless the user chooses to.
+- **Name ideas instead:** each unclear file shows "Idea: Photo 2026-11-30 (20261130_110447).jpg" with a **Use** button (and **Undo** after). A banner at the top says "We have name ideas for 19 files" with **Use all name ideas** / **Keep all own names**. Users can still type their own name in the List view.
+- Works the same for AI names, built-in rule names and Sort My Photos.
+- The only automatic change to a name is making it safe for every computer (e.g. `:` and `?` become `-`), and adding (2), (3) when two files would land on the same name.
+- Questions and screens reworded: "Want name ideas for messy file names?", "Put the date at the front of name ideas?", and the agreement now says "suggest clearer names (nothing is renamed unless I choose it)". The AI is told the same.
+- **Tested:** Paul's 20 files (all own names kept by default; all 19 ideas applied with one tap), all mock-user runs, new-path checks, and the phone check on Android + iPhone (0 problems).
+
+---
+
 # Samsung and Android photo names (Nov 30, 2026)
 
 Found by running Paul's own 20 files through Prospers:

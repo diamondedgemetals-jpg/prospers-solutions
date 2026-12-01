@@ -291,6 +291,7 @@ def user3(b):
         pg.get_by_role('button', name='Sort My Photos').click()
     fc.value.set_files([f'{root}/{i["rel"]}' for i in inputs])
     pg.get_by_role('button', name=re.compile('Save \\d+ Photo')).wait_for(timeout=30000)
+    pg.get_by_role('button', name='Use all name ideas').click(); pg.wait_for_timeout(300)   # this user likes the ideas
     shown = board(pg)
     width = pg.evaluate('document.documentElement.scrollWidth')
     print(f'\n[user 3] page width on a 390-wide phone: {width}', 'OK' if width <= 390 else 'TOO WIDE')

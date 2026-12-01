@@ -703,7 +703,7 @@ ${JSON.stringify(sampleFiles, null, 2)}
 Perform your First Assessment now:
 1. Summarize what kinds of files and clutter patterns you found in plain, friendly English.
 2. Propose logical category folders that group similar files together cleanly.
-3. Formulate EXACTLY 5 concise, helpful clarifying questions for the user before you begin moving and renaming their files (for example: how they want dates/years grouped, preferred filename style, whether to separate old archives, how to group specific similar file types you noticed, and whether messy camera/download names should be renamed descriptively). Provide 2 to 4 short suggested clickable answer options for each question.`;
+3. Formulate EXACTLY 5 concise, helpful clarifying questions for the user before you begin sorting their files (for example: how they want dates/years grouped, what style of name ideas they like, whether to separate old archives, how to group specific similar file types you noticed, and whether they want name ideas for messy camera/download names). Files are never renamed automatically: any new name is only a suggestion the user can choose to use. Provide 2 to 4 short suggested clickable answer options for each question.`;
 
       const response = await generateWithRetryAndFallback(
         ai,
@@ -789,14 +789,14 @@ Perform your First Assessment now:
         },
         {
           id: 'q2',
-          question: 'Should we rename cryptic filenames (like IMG_4021 or final_v2) into clean, readable titles?',
+          question: 'Want name ideas for cryptic filenames (like IMG_4021 or final_v2)? Files keep their own names unless you pick an idea.',
           whyItMatters: 'Makes files easy to find at a glance.',
-          suggestedOptions: ['Yes, rename messy files clearly', 'Only add date prefixes', 'Keep original filenames'],
+          suggestedOptions: ['Yes, show me clear name ideas', 'Only add dates to the ideas', 'No name ideas'],
         },
         {
           id: 'q3',
-          question: 'What naming format do you prefer when files are renamed?',
-          whyItMatters: 'Keeps every renamed file consistent.',
+          question: 'What style do you like for name ideas?',
+          whyItMatters: 'Keeps every suggested name consistent.',
           suggestedOptions: ['YYYY-MM-DD - Clean Title', 'Clean Title With Spaces', 'clean-kebab-case-title'],
         },
         {
@@ -913,7 +913,7 @@ ${JSON.stringify(compactBatch, null, 2)}
 
 Instructions:
 1. Assign EVERY file in this batch (matching exact \`fileId\`) to a clean, well-named \`targetFolder\` (e.g. "Financial & Invoices/2026" or "Photos & Media") grouping similar files together according to the user's answers. Reuse the same folder names across files; do not invent near-duplicate folder names.
-2. Provide a clean \`newFileName\` that strictly follows the user's renaming preference while keeping the original file extension intact. If the user asked NOT to rename files or the filename is already clean, keep \`newFileName\` identical to \`name\`.
+2. Provide a clean \`newFileName\` (shown to the user as a name IDEA they can choose to use; files are never renamed automatically) that follows the user's naming preference while keeping the original file extension intact. If the user asked NOT to rename files or the filename is already clean, keep \`newFileName\` identical to \`name\`.
 3. Provide a brief 4-10 word \`reason\` explaining the grouping or rename.
 4. When a file has \`photoTakenDate\`, that is the real date the photo or video was taken: use it (not modifiedDate) for any date-based folders or date-prefixed names. Month folders should look like "03 - March" so they sort in order.`;
 

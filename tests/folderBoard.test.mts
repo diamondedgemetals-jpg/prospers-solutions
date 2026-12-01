@@ -66,3 +66,13 @@ assert.equal(projectFor('docs/readme.md', roots), null);
 assert.equal(projectFolder('my-app/src/index.ts', 'my-app'), 'Projects/my-app/src');
 assert.equal(projectFolder('games/Racer/Racer.sln', 'games/Racer'), 'Projects/Racer');
 console.log('project tests passed');
+
+// ---------- Prospers never renames on its own: names are only ideas ----------
+import { asNameIdea } from '../src/lib/organizerSafety.ts';
+const idea = asNameIdea({ newFileName: 'Photo 2026-11-30 (20261130_110447).jpg', wasRenamed: true }, '20261130_110447.jpg');
+assert.equal(idea.newFileName, '20261130_110447.jpg');                 // keeps its own name
+assert.equal(idea.suggestedName, 'Photo 2026-11-30 (20261130_110447).jpg'); // the idea is kept for "Use"
+assert.equal(idea.wasRenamed, false);
+assert.equal(asNameIdea({ newFileName: 'Report.pdf', wasRenamed: false }, 'Report.pdf').suggestedName, undefined); // no idea needed
+assert.equal(asNameIdea({ newFileName: 'Q1 report- draft-.txt', wasRenamed: true }, 'Q1 report: draft?.txt').newFileName, 'Q1 report- draft-.txt'); // only made safe
+console.log('name idea tests passed');

@@ -20,6 +20,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import JSZip from "jszip";
 import { FolderBoard } from "./FolderBoard";
 import { StepLine } from "./StepLine";
+import { NameIdea } from "./NameIdea";
 import {
   ArrowRight,
   Check,
@@ -35,6 +36,7 @@ import {
   Save,
   Trash2,
   Images,
+  Lightbulb,
   Undo2,
   Upload,
 } from "lucide-react";
@@ -59,6 +61,7 @@ import {
   isOldFile,
   loadSavedStyles,
   makeDestinationsUnique,
+  asNameIdea,
   splitBySize,
   runFolderName,
   storeSavedStyles,
@@ -604,11 +607,14 @@ export function FileOrganizerWorkspace() {
     const plan = photoPlan(scanned.map((r) => r.meta));
     const ops: FileOrganizationOperation[] = plan.operations.map((op) => {
       const meta = byId.get(op.fileId)?.meta;
-      return {
-        ...op,
-        approved: true,
-        tag: meta?.duplicateOfPath ? "duplicate" : meta?.similarToPath ? "similar" : "normal",
-      };
+      return asNameIdea(
+        {
+          ...op,
+          approved: true,
+          tag: meta?.duplicateOfPath ? "duplicate" : meta?.similarToPath ? "similar" : "normal",
+        } as FileOrganizationOperation,
+        meta?.name ?? op.newFileName,
+      );
     });
     setRecords([...scanned]);
     setPlanSummary(plan.planSummary);
@@ -1021,15 +1027,20 @@ export function FileOrganizerWorkspace() {
         const rec = byId.get(op.fileId)!;
         const aiName = cleanFileName(op.newFileName, rec.meta.name);
         const keptName = keepOriginalPhotoName(aiName, rec.meta.name);
-        merged.push({
-          ...op,
-          // Clean the folder now, so what's on screen is exactly what gets saved
-          targetFolder: cleanFolderPath(op.targetFolder),
-          newFileName: keptName,
-          wasRenamed: keptName !== rec.meta.name,
-          approved: true,
-          tag: rec.meta.isOld ? "archive" : "normal",
-        });
+        merged.push(
+          asNameIdea(
+            {
+              ...op,
+              // Clean the folder now, so what's on screen is exactly what gets saved
+              targetFolder: cleanFolderPath(op.targetFolder),
+              newFileName: keptName,
+              wasRenamed: false,
+              approved: true,
+              tag: rec.meta.isOld ? "archive" : "normal",
+            } as FileOrganizationOperation,
+            rec.meta.name,
+          ),
+        );
       }
       for (const rec of records) {
         if (!rec.meta.duplicateOfPath) continue;
@@ -1059,6 +1070,7 @@ export function FileOrganizerWorkspace() {
             approved: false,
             targetFolder: projectFolder(rec.pathInRoot, root),
             newFileName: rec.meta.name,
+            suggestedName: undefined,
             wasRenamed: false,
             tag: "normal",
             reason: `Part of the "${name}" software project, left as it is so it keeps working`,
@@ -1589,7 +1601,7 @@ export function FileOrganizerWorkspace() {
               <span aria-hidden="true">·</span>
               <span>5-Question Guided Check</span>
               <span aria-hidden="true">·</span>
-              <span>Clean Filename Renaming</span>
+              <span>Name Ideas You Choose</span>
             </div>
             <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 text-balance">
               Organize messy folders &amp; files into clean categories
@@ -1707,7 +1719,7 @@ export function FileOrganizerWorkspace() {
                 rows={2}
                 value={command}
                 onChange={(e) => setCommand(e.target.value)}
-                placeholder="e.g., Sort my downloads into similar categories, separate invoices by year, and rename cryptic photo or scan filenames..."
+                placeholder="e.g., Sort my downloads into similar categories, separate invoices by year, and suggest clearer names for cryptic photo or scan files..."
                 className="w-full p-3.5 text-sm sm:text-base bg-slate-50/70 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-blue-600 resize-y"
               />
             </div>
@@ -2089,8 +2101,9 @@ export function FileOrganizerWorkspace() {
                 Answer 5 Quick Questions Before We Organize
               </h2>
               <p className="text-sm text-slate-600">
-                Click any suggested option or type your own preference so the
-                agent organizes and renames your files the exact way you want.
+                Click any suggested option or type your own preference so your
+                files are sorted the way you want. Your files keep their own names:
+                we only suggest better ones, and you choose.
               </p>
             </div>
 
@@ -2198,8 +2211,8 @@ export function FileOrganizerWorkspace() {
                     I agree to these 5 answers and grant permission
                   </strong>{" "}
                   for Prospers Solutions to search through my selected file
-                  list, group similar items into category folders, and prepare
-                  clean filenames.
+                  list, group similar items into category folders, and suggest
+                  clearer names (nothing is renamed unless I choose it).
                 </span>
               </label>
 
@@ -2232,7 +2245,7 @@ export function FileOrganizerWorkspace() {
             <Loader2 className="w-5 h-5 text-blue-600 animate-spin shrink-0" />
             <div>
               <div className="text-xs font-medium text-blue-700">
-                Step 3 of 3 · Agent Organizing &amp; Renaming
+                Step 3 of 3 · Sorting Your Files
               </div>
               <h2 className="text-xl font-bold text-slate-900">
                 Sorting {records.length} files into similar folders &amp;
@@ -2288,6 +2301,57 @@ export function FileOrganizerWorkspace() {
                 </p>
               </div>
             </div>
+
+            {/* NAME IDEAS: Prospers never renames on its own. It recommends, the user decides. */}
+            {(() => {
+              const ideas = operations.filter((o) => o.approved && o.suggestedName);
+              if (ideas.length === 0) return null;
+              const using = ideas.filter((o) => o.newFileName === o.suggestedName).length;
+              const setAllIdeas = (use: boolean) =>
+                setOperations((prev) =>
+                  prev.map((o) =>
+                    o.suggestedName && o.originalName
+                      ? { ...o, newFileName: use ? o.suggestedName : o.originalName, wasRenamed: use }
+                      : o,
+                  ),
+                );
+              return (
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-4 bg-amber-50 border border-amber-200 rounded-xl">
+                  <Lightbulb className="w-5 h-5 text-amber-600 shrink-0 hidden sm:block" aria-hidden="true" />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-bold text-slate-900 tabular-nums">
+                      {using === 0
+                        ? `We have name ideas for ${ideas.length} ${ideas.length === 1 ? "file" : "files"}.`
+                        : `Using name ideas for ${using} of ${ideas.length} ${ideas.length === 1 ? "file" : "files"}.`}
+                    </p>
+                    <p className="text-xs text-slate-600">
+                      Your files keep their own names unless you pick an idea. Tap Use on any file, or type your
+                      own name in the List view.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2 shrink-0">
+                    {using < ideas.length && (
+                      <button
+                        type="button"
+                        onClick={() => setAllIdeas(true)}
+                        className="px-4 py-2 text-sm font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-xl cursor-pointer"
+                      >
+                        Use all name ideas
+                      </button>
+                    )}
+                    {using > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setAllIdeas(false)}
+                        className="px-4 py-2 text-sm font-bold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl cursor-pointer"
+                      >
+                        Keep all own names
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* SELECT ALL: one tap picks every file in this view (photos: up to 500 per run) */}
             {(() => {
@@ -2447,6 +2511,9 @@ export function FileOrganizerWorkspace() {
                           }}
                           className="sm:hidden mt-1 w-full px-2.5 py-2 font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:border-blue-600"
                         />
+                        <span className="sm:hidden block">
+                          <NameIdea op={op} setOperations={setOperations} />
+                        </span>
                         <span className="sm:hidden mt-0.5 block font-sans text-xs text-slate-500">
                           {op.reason}
                         </span>
@@ -2474,6 +2541,7 @@ export function FileOrganizerWorkspace() {
                           }}
                           className="w-full min-w-[300px] px-2.5 py-1 text-xs font-mono bg-white border border-slate-200 rounded-md text-slate-900 focus:outline-none focus:border-blue-600"
                         />
+                        <NameIdea op={op} setOperations={setOperations} />
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-500 hidden sm:table-cell">
                         {op.tag === "duplicate" && (

@@ -97,13 +97,13 @@ export const OFFLINE_QUESTIONS: ClarifyingQuestion[] = [
   },
   {
     id: 'q2',
-    question: 'Should we tidy up messy file names?',
-    whyItMatters: 'Names like "IMG_4021 (1).jpg" become "Photo 2024-03-12 (IMG_4021).jpg", so the original name is still there.',
-    suggestedOptions: ['Yes, tidy them up', 'No, keep names as they are'],
+    question: 'Want name ideas for messy file names?',
+    whyItMatters: 'Your files keep their own names. Next to unclear ones (like "IMG_4021 (1).jpg") we show an idea such as "Photo 2024-03-12 (IMG_4021).jpg" that you can use or ignore.',
+    suggestedOptions: ['Yes, show me name ideas', 'No, no name ideas'],
   },
   {
     id: 'q3',
-    question: 'Add the date to the front of file names?',
+    question: 'Put the date at the front of name ideas?',
     whyItMatters: 'Dates at the front keep files in time order when sorted by name.',
     suggestedOptions: ['No dates', 'Yes, like "2024-03-12 - Name"'],
   },

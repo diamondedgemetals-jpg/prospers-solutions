@@ -335,3 +335,22 @@ export function splitBySize<T>(items: T[], sizeOf: (item: T) => number, limit: n
   if (current.length > 0) parts.push(current);
   return parts;
 }
+
+/**
+ * Prospers never renames on its own: every file keeps its own name, and the name Prospers came up
+ * with becomes a suggestion the user can choose to use ("Use" / "Use all name ideas").
+ */
+export function asNameIdea<T extends { newFileName: string; wasRenamed: boolean }>(
+  op: T,
+  originalName: string
+): T & { originalName: string; suggestedName?: string } {
+  const own = cleanFileName(originalName, originalName);
+  const idea = op.newFileName;
+  return {
+    ...op,
+    newFileName: own,
+    originalName: own,
+    suggestedName: idea && idea !== own ? idea : undefined,
+    wasRenamed: false,
+  };
+}

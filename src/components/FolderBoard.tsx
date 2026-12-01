@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { FileText, Folder, FolderPlus, Hand, Pencil, Plus, X } from "lucide-react";
 import type { FileOrganizationOperation } from "../types/files";
 import { LEFT_OUT, boardFolders, moveFiles, renameFolder } from "../lib/folderBoard";
+import { NameIdea } from "./NameIdea";
 
 interface Props {
   operations: FileOrganizationOperation[];
@@ -127,7 +128,10 @@ export function FolderBoard({ operations, setOperations, maxApproved = Infinity,
         }`}
       >
         <FileText className={`w-4 h-4 shrink-0 ${isPicked ? "text-white" : "text-slate-400"}`} />
-        <span className="flex-1 min-w-0 truncate font-mono text-xs">{op.newFileName}</span>
+        <span className="flex-1 min-w-0">
+          <span className="block truncate font-mono text-xs">{op.newFileName}</span>
+          {!inLeftOut && !isPicked && <NameIdea op={op} setOperations={setOperations} compact />}
+        </span>
         {!isPicked && op.tag === "duplicate" && <span className="text-[11px] text-amber-700 shrink-0">Copy</span>}
         {!isPicked && op.tag === "similar" && <span className="text-[11px] text-amber-700 shrink-0">Look-alike</span>}
         {!isPicked && op.tag === "archive" && <span className="text-[11px] text-slate-500 shrink-0">Old</span>}

@@ -47,6 +47,10 @@ export interface FileOrganizationOperation {
   wasRenamed: boolean;
   approved: boolean;
   tag?: 'normal' | 'duplicate' | 'archive' | 'similar';
+  /** The file's own name (made safe for every computer). Files keep this unless the user picks a name idea. */
+  originalName?: string;
+  /** A better name Prospers recommends. Only used if the user taps "Use". */
+  suggestedName?: string;
 }
 
 export interface FileOrganizationPlanResponse {
