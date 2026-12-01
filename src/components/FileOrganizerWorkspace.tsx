@@ -299,6 +299,9 @@ export function FileOrganizerWorkspace() {
   const [reviewView, setReviewView] = useState<"folders" | "list">("folders");
   const [selectedFolderFilter, setSelectedFolderFilter] =
     useState<string>("ALL");
+  // Finish step: "Other ways to save" panel, and plain steps for finding the saved files
+  const [showMoreSave, setShowMoreSave] = useState<boolean>(false);
+  const [whereSteps, setWhereSteps] = useState<string[]>([]);
   const [removeOriginalsOnApply, setRemoveOriginalsOnApply] =
     useState<boolean>(false);
   const [applyProgressCount, setApplyProgressCount] = useState<number>(0);
@@ -399,6 +402,8 @@ export function FileOrganizerWorkspace() {
     setSelectedFolderFilter("ALL");
     setApplyProgressCount(0);
     setAppliedSummaryMessage("");
+    setWhereSteps([]);
+    setShowMoreSave(false);
     setAppliedEntries([]);
     setAppliedRunFolder("");
     setUndoState("idle");
@@ -562,6 +567,8 @@ export function FileOrganizerWorkspace() {
     setAppliedEntries([]);
     setAppliedRunFolder("");
     setAppliedSummaryMessage("");
+    setWhereSteps([]);
+    setShowMoreSave(false);
     setUndoState("idle");
     setErrorMessage("");
     for (const r of next) {
@@ -964,10 +971,10 @@ export function FileOrganizerWorkspace() {
 
   // Apply directly to the user's folder. Everything goes into ONE new folder, nothing is overwritten,
   // and originals are only removed (if the user asked) after the copy is checked.
-  const handleApplyDirectlyToDisk = async () => {
-    if (!rootDirHandle) return;
+  const handleApplyDirectlyToDisk = async (): Promise<boolean> => {
+    if (!rootDirHandle) return false;
     const { ops, byId } = finalApprovedOps();
-    if (ops.length === 0) return;
+    if (ops.length === 0) return false;
 
     setErrorMessage("");
     setApplyProgressCount(0);
@@ -1056,14 +1063,22 @@ export function FileOrganizerWorkspace() {
             ? ` ${failed} files could not be copied and were left exactly where they were.`
             : ""),
       );
+      setWhereSteps([
+        `Open your "${folderLabel}" folder on this computer.`,
+        `Inside it, open the new folder called "${runFolder}".`,
+        `Your files are sorted into folders in there.` +
+          (movedCount > 0 ? "" : " Your original files are still where they were."),
+      ]);
       setStage("done");
+      return true;
     } catch (err) {
       setErrorMessage(
         err instanceof Error
           ? `${err.message} Your original files were not changed.`
-          : "Your browser blocked writing to that folder. Use Download Organized Folders (.zip) instead.",
+          : 'Your browser blocked writing to that folder. Tap "Other ways", then "Download as one file (ZIP)".',
       );
       setStage("review");
+      return false;
     }
   };
 
@@ -1173,6 +1188,11 @@ export function FileOrganizerWorkspace() {
           setAppliedSummaryMessage(
             `Saved ${ops.length} files to Documents › ${PHONE_SAVE_FOLDER} › ${baseName}. Your original files were not changed.${nextNote}`,
           );
+          setWhereSteps([
+            "Open your phone's Files app.",
+            `Go to Documents › ${PHONE_SAVE_FOLDER} › ${baseName}.`,
+            "Your sorted folders are in there.",
+          ]);
           setStage("done");
           return;
         } catch (err) {
@@ -1188,6 +1208,7 @@ export function FileOrganizerWorkspace() {
 
       const limit = isSmallDevice() ? 400 * 1024 * 1024 : 1536 * 1024 * 1024;
       const parts = splitBySize(ops, (op) => byId.get(op.fileId)?.file.size ?? 0, limit);
+      const zipNames: string[] = [];
       for (let i = 0; i < parts.length; i++) {
         const zip = new JSZip();
         // Photos and videos are already squeezed: storing them as-is is much faster
@@ -1201,6 +1222,7 @@ export function FileOrganizerWorkspace() {
         const name =
           parts.length > 1 ? `${baseName}-${i + 1}-of-${parts.length}-Prospers.zip` : `${baseName}-Prospers.zip`;
         await triggerDownload(blob, name);
+        zipNames.push(name);
         // Give the browser a moment between downloads
         if (i < parts.length - 1) await new Promise((r) => setTimeout(r, 800));
       }
@@ -1213,6 +1235,22 @@ export function FileOrganizerWorkspace() {
           : `Downloaded ${ops.length} organized files.`) +
           ` Your original files were not changed.${nextNote}`,
       );
+      const fileWord =
+        zipNames.length > 1 ? `the ${zipNames.length} files starting "${baseName}-1-of"` : `"${zipNames[0]}"`;
+      setWhereSteps(
+        isSmallDevice()
+          ? [
+              "Open your phone's Files app and go to Downloads.",
+              `Tap ${fileWord} to open it.`,
+              "Your sorted folders are inside.",
+            ]
+          : [
+              "Open your Downloads folder.",
+              `Find ${fileWord}.`,
+              'Windows: right-click it and choose "Extract All". Mac: double-click it.',
+              "Your sorted folders are inside.",
+            ],
+      );
       setStage("done");
     } catch (err) {
       setErrorMessage(
@@ -1222,6 +1260,19 @@ export function FileOrganizerWorkspace() {
       setIsBuildingZip(false);
       setApplyProgressCount(0);
     }
+  };
+
+  // THE finish button. Computer with folder access: save into a new folder right inside the user's
+  // folder (no ZIP to deal with). Everywhere else: one-tap download / phone save.
+  // If the browser blocks writing to the folder, fall back to the download so it still works.
+  const saveEverything = async () => {
+    setShowMoreSave(false);
+    if (rootDirHandle && !photoRun) {
+      const ok = await handleApplyDirectlyToDisk();
+      if (ok) return;
+      setErrorMessage("");
+    }
+    await handleDownloadOrganizedZip();
   };
 
   // Organize in place with a double-click script (any browser), plus a matching undo script
@@ -1949,9 +2000,7 @@ export function FileOrganizerWorkspace() {
                   <span>{renamedCount} renamed</span>
                 </div>
                 <h2 className="text-2xl font-bold text-slate-900">
-                  {photoRun
-                    ? "Your photos are sorted. Tap Download to save them."
-                    : "Review & Save Your Organized Folders"}
+                  {photoRun ? "Your photos are sorted. Take a look." : "Your files are sorted. Take a look."}
                 </h2>
                 {photoRun && photoBatch && (
                   <p className="text-sm font-bold text-blue-700 tabular-nums">
@@ -1963,73 +2012,11 @@ export function FileOrganizerWorkspace() {
                 <p className="text-sm text-slate-600 leading-relaxed">
                   {planSummary}
                 </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleDownloadOrganizedZip}
-                  disabled={approvedCount === 0 || isBuildingZip}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-600 rounded-xl hover:bg-blue-700 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {isBuildingZip ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Download className="w-4 h-4" />
-                  )}
-                  <span className="tabular-nums">
-                    {isBuildingZip
-                      ? applyProgressCount > 0
-                        ? `Saving... ${applyProgressCount} of ${approvedCount}`
-                        : "Saving..."
-                      : photoRun
-                        ? `Download ${approvedCount} ${approvedCount === 1 ? "Photo" : "Photos"}`
-                        : "Download My Organized Files"}
-                  </span>
-                </button>
-
-                {rootDirHandle && (
-                  <button
-                    type="button"
-                    onClick={handleApplyDirectlyToDisk}
-                    disabled={approvedCount === 0}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-emerald-800 bg-white border border-emerald-600 rounded-xl hover:bg-emerald-50 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <FolderSync className="w-4 h-4" />
-                    <span>Organize Inside My Folder</span>
-                  </button>
-                )}
-
-                {!photoRun && (
-                <button
-                  type="button"
-                  onClick={handleDownloadScripts}
-                  disabled={approvedCount === 0}
-                  title="A double-click file for Windows or Mac that organizes your folder in place, plus one that undoes it"
-                  className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-slate-800 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>Get Organize &amp; Undo Files</span>
-                </button>
-                )}
+                <p className="text-sm font-bold text-blue-700">
+                  Move anything you like. When it looks right, tap Save Everything at the bottom.
+                </p>
               </div>
             </div>
-
-            {rootDirHandle && !photoRun && (
-              <label className="flex items-center gap-2.5 text-xs text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={removeOriginalsOnApply}
-                  onChange={(e) => setRemoveOriginalsOnApply(e.target.checked)}
-                  className="w-4 h-4 rounded border-slate-300 text-blue-600"
-                />
-                <span>
-                  Also remove the old copies after organizing. Off by default.
-                  Each file is checked first, and you can undo everything
-                  afterward.
-                </span>
-              </label>
-            )}
 
             {/* SELECT ALL: one tap picks every file in this view (photos: up to 500 per run) */}
             {(() => {
@@ -2248,6 +2235,129 @@ export function FileOrganizerWorkspace() {
               </button>
             </div>
           </section>
+
+          {/* Room so the pinned Save bar never covers the last folder */}
+          <div className="h-36 sm:h-28" aria-hidden="true" />
+
+          {/* THE FINISH STEP: always on screen, one big button that says where files will go */}
+          <div
+            className="fixed inset-x-0 bottom-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 shadow-[0_-6px_24px_rgba(15,23,42,0.08)]"
+            style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+          >
+            {showMoreSave && (
+              <div className="max-w-[1200px] mx-auto px-4 sm:px-6 pt-4 pb-1 space-y-3 border-b border-slate-100">
+                <p className="text-sm font-bold text-slate-900">Other ways to save</p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMoreSave(false);
+                      void handleDownloadOrganizedZip();
+                    }}
+                    disabled={approvedCount === 0 || isBuildingZip}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-slate-800 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 disabled:opacity-45 cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>{isPhoneApp() ? "Save to my phone" : "Download as one file (ZIP)"}</span>
+                  </button>
+                  {rootDirHandle && !photoRun && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreSave(false);
+                        void handleApplyDirectlyToDisk();
+                      }}
+                      disabled={approvedCount === 0}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-slate-800 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 disabled:opacity-45 cursor-pointer"
+                    >
+                      <FolderSync className="w-4 h-4" />
+                      <span>Put them inside my folder</span>
+                    </button>
+                  )}
+                  {!photoRun && !isSmallDevice() && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadScripts()}
+                      disabled={approvedCount === 0}
+                      title="A double-click file for Windows or Mac that organizes your folder in place, plus one that undoes it"
+                      className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-slate-800 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 disabled:opacity-45 cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>Get Organize &amp; Undo Files</span>
+                    </button>
+                  )}
+                </div>
+                {rootDirHandle && !photoRun && (
+                  <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={removeOriginalsOnApply}
+                      onChange={(e) => setRemoveOriginalsOnApply(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 rounded border-slate-300 accent-blue-600"
+                    />
+                    <span>
+                      When saving inside my folder, also remove the old copies. Off by default.
+                      Each file is checked first, and you can undo everything afterward.
+                    </span>
+                  </label>
+                )}
+              </div>
+            )}
+
+            <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-3 flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-5">
+              <div className="flex-1 min-w-0">
+                {errorMessage ? (
+                  <p className="text-sm font-bold text-red-700">{errorMessage}</p>
+                ) : (
+                  <>
+                    <p className="text-base font-bold text-slate-900">Looks good?</p>
+                    <p className="text-xs sm:text-sm text-slate-600 tabular-nums">
+                      {approvedCount === 0
+                        ? "Pick at least one file to save."
+                        : `${approvedCount.toLocaleString()} ${approvedCount === 1 ? "file" : "files"} into ${folderCount} ${folderCount === 1 ? "folder" : "folders"} · ` +
+                          (rootDirHandle && !photoRun
+                            ? `saves into a new folder inside "${folderLabel}"`
+                            : isPhoneApp()
+                              ? `saves to Documents › ${PHONE_SAVE_FOLDER}`
+                              : "downloads to this device") +
+                          " · your originals stay safe"}
+                    </p>
+                  </>
+                )}
+              </div>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => void saveEverything()}
+                  disabled={approvedCount === 0 || isBuildingZip}
+                  className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2.5 px-8 py-4 text-base sm:text-lg font-bold text-white bg-emerald-600 rounded-2xl hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-45 transition-colors cursor-pointer shadow-sm"
+                >
+                  {isBuildingZip ? (
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="w-5 h-5" />
+                  )}
+                  <span className="tabular-nums whitespace-nowrap">
+                    {isBuildingZip
+                      ? applyProgressCount > 0
+                        ? `Saving... ${applyProgressCount} of ${approvedCount}`
+                        : "Saving..."
+                      : photoRun
+                        ? `Save ${approvedCount.toLocaleString()} ${approvedCount === 1 ? "Photo" : "Photos"}`
+                        : "Save Everything"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowMoreSave((v) => !v)}
+                  aria-expanded={showMoreSave}
+                  className="shrink-0 text-xs font-bold text-slate-600 hover:text-slate-900 underline underline-offset-2 cursor-pointer"
+                >
+                  {showMoreSave ? "Close" : "Other ways"}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -2278,6 +2388,21 @@ export function FileOrganizerWorkspace() {
               {appliedSummaryMessage}
             </p>
           </div>
+          {whereSteps.length > 0 && undoState !== "done" && (
+            <div className="text-left bg-blue-50 border border-blue-200 rounded-2xl p-5 space-y-3">
+              <p className="text-base font-bold text-slate-900">Where are my files?</p>
+              <ol className="space-y-2.5">
+                {whereSteps.map((step, i) => (
+                  <li key={i} className="flex items-start gap-3 text-sm sm:text-base text-slate-800">
+                    <span className="shrink-0 w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center tabular-nums">
+                      {i + 1}
+                    </span>
+                    <span className="pt-0.5">{step}</span>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
           {photoRun && photoQueueRef.current.length > 0 && (
             <button
               type="button"

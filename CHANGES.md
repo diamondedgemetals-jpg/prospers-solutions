@@ -1,3 +1,20 @@
+# One big "Save Everything" button + "Where are my files?" (Nov 30, 2026)
+
+Built for people who aren't comfortable with computers: one clear finish step, and plain directions to find the result.
+
+- **Save bar pinned to the bottom of the screen** on the review step, so it's always visible: "Looks good? 9 files into 6 folders · saves into a new folder inside "Downloads" · your originals stay safe" and a big green **Save Everything** button. It says where the files will go *before* you tap.
+- **Save Everything picks the easiest way for that device:**
+  - Computer (Chrome/Edge, folder picked): puts a new sorted folder right inside your folder. No ZIP to open. If the browser blocks it, it downloads instead automatically.
+  - Phone app: saves to Documents › Prospers.
+  - Other browsers and phones: one download.
+- **Fewer choices up front:** the three old save buttons moved behind a small **Other ways** link (Download as one file (ZIP), Put them inside my folder, Get Organize & Undo Files, and the "remove old copies" box).
+- **"Where are my files?"** on the finished screen: 2 to 4 numbered steps for that device, e.g. "Open your Downloads folder → Find "Photos-Prospers.zip" → Windows: right-click, Extract All. Mac: double-click."
+- If saving fails, the reason shows right in the save bar (not off-screen at the top).
+- Review heading now reads "Your files are sorted. Take a look." with "Move anything you like. When it looks right, tap Save Everything at the bottom."
+- **Tested in a real browser:** folder save (checked the files on disk: new sorted folder, originals untouched), download save (ZIP correct), and phone size (bar visible, Other ways panel, phone directions). All tests, type check and build pass.
+
+---
+
 # Drag-and-click folders (Nov 30, 2026)
 
 - **New Folders view (opens first on the review screen):** every new folder shows as a box with its files inside.
