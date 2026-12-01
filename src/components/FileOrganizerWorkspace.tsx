@@ -15,6 +15,7 @@ import { apiFetch, readJson } from "../lib/api";
 import {
   choicesFromAnswers,
   isCryptic,
+  kindOf,
   offlineAssessment,
   offlinePlan,
 } from "../lib/offlinePlanner";
@@ -1062,8 +1063,13 @@ export function FileOrganizerWorkspace() {
           asNameIdea(
             {
               ...op,
-              // Clean the folder now, so what's on screen is exactly what gets saved
-              targetFolder: cleanFolderPath(op.targetFolder),
+              // Clean the folder now, so what's on screen is exactly what gets saved.
+              // "Old Files" is only for files untouched for over a year: the app knows, so it overrules the AI.
+              targetFolder: (() => {
+                const folder = cleanFolderPath(op.targetFolder);
+                if (!/^old files(\/|$)/i.test(folder) || rec.meta.isOld) return folder;
+                return cleanFolderPath(folder.replace(/^old files\/?/i, "") || kindOf(rec.meta).folder);
+              })(),
               newFileName: keptName,
               wasRenamed: false,
               approved: true,

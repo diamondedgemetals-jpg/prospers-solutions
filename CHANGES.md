@@ -10,6 +10,7 @@
 - Names remain ideas the user chooses (Use / Use all name ideas).
 - Sort My Photos stays fully on the device (no AI); for AI photo names use Pick Files with Private Mode off.
 - Server: previews validated (max 60 per request, 300 KB each); request limit raised to 8 MB.
+- The app overrules the AI if it puts a file that is less than a year old into "Old Files" (live test put a 5-month-old screenshot there).
 
 ---
 
