@@ -1,3 +1,14 @@
+# Sort My Photos: optional AI name ideas (Nov 30, 2026)
+
+- Sort My Photos stays fully on the device by default (one tap, nothing sent).
+- **New, opt-in:** on the photo review screen, "Want names that say what's in each photo?" with a **Get AI Name Ideas** button. Only when tapped, small previews (about 3-40 KB each, 60 per request) go to the AI, which suggests names like "2026-11-30 - Houseplant new leaf (20261130_133331).jpg". Folders stay by date; exact copies and videos aren't sent.
+- Ideas appear through the usual **Use** / **Use all name ideas** buttons; nothing is renamed unless chosen.
+- Honest wording: after ideas are fetched, the summary says "only small previews went to the AI, for name ideas" instead of "your photos never left this device"; the start card says previews are sent only if you ask.
+- Greyed out in Private Mode. If the AI can't be reached: a plain message and **Try Again**; photos stay sorted.
+- **Tested:** on a phone screen (nothing sent before tapping; 8 photos with previews after; ideas applied and saved in date folders), AI-down and Private Mode cases, phone layout check on Android + iPhone (0 problems), photo mock user.
+
+---
+
 # AI photo name ideas that say what's in the photo (Nov 30, 2026)
 
 **Found:** the AI was never shown any photos (the "peek inside" feature from the plan was never built), so its name ideas for photos were just numbered dates like `2026-11-30_Photo_01.jpg`.

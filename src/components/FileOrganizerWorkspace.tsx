@@ -40,6 +40,7 @@ import {
   Trash2,
   Images,
   Lightbulb,
+  Sparkles,
   Undo2,
   Upload,
 } from "lucide-react";
@@ -348,6 +349,11 @@ export function FileOrganizerWorkspace() {
       return true;
     }
   });
+  // Sort My Photos: optional AI name ideas (only when the user taps the button)
+  const [photoAi, setPhotoAi] = useState<{ state: "idle" | "working" | "done" | "error"; note: string }>({
+    state: "idle",
+    note: "",
+  });
   const [offlineReason, setOfflineReason] = useState<"" | "private" | "auto">(
     "",
   );
@@ -635,6 +641,7 @@ export function FileOrganizerWorkspace() {
     setSelectedFolderFilter("ALL");
     setOfflineReason("private");
     setPhotoRun(true);
+    setPhotoAi({ state: "idle", note: "" });
     setScanProgress("");
     setStage("review");
   };
@@ -1470,6 +1477,77 @@ export function FileOrganizerWorkspace() {
     }
   };
 
+  // Sort My Photos, opt-in: the AI looks at small previews and suggests names that say what's in each photo.
+  // Folders stay as they are (by date); only name ideas change. 60 photos per request.
+  const getAiPhotoIdeas = async () => {
+    const byIdRec = new Map(records.map((r) => [r.meta.id, r]));
+    const targets = operations.filter((o) => o.approved && o.tag !== "duplicate" && byIdRec.has(o.fileId));
+    if (targets.length === 0) return;
+    setPhotoAi({ state: "working", note: `Looking at your photos... 0 of ${targets.length}` });
+    const ideas = new Map<string, string>();
+    let looked = 0;
+    let failed = false;
+    for (let i = 0; i < targets.length; i += PREVIEW_LIMIT) {
+      const chunk = targets.slice(i, i + PREVIEW_LIMIT);
+      const files: Array<ScannedFileMeta & { preview?: string }> = [];
+      for (const op of chunk) {
+        const rec = byIdRec.get(op.fileId)!;
+        const preview = await makePreview(rec.file, rec.meta.extension.toLowerCase());
+        if (preview && preview.length <= 300_000) files.push({ ...rec.meta, preview });
+      }
+      if (files.length === 0) continue;
+      try {
+        const response = await apiFetch("/api/files/organize", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            command: "Suggest a clear name for each photo that says what it shows, with the date taken in front.",
+            files,
+            proposedCategories: [],
+            answers: [
+              { question: "Want name ideas?", answer: "Yes, describe what each photo shows" },
+              { question: "Put the date at the front?", answer: 'Yes, like "2024-03-12 - Name"' },
+            ],
+          }),
+        });
+        const data = (await readJson(response)) as unknown as FileOrganizationPlanResponse & { error?: string };
+        if (!response.ok) throw new Error(data.error || "The AI didn't answer.");
+        for (const op of data.operations ?? []) {
+          const rec = byIdRec.get(op.fileId);
+          if (!rec || !op.newFileName) continue;
+          ideas.set(op.fileId, keepOriginalPhotoName(cleanFileName(op.newFileName, rec.meta.name), rec.meta.name));
+        }
+      } catch {
+        failed = true;
+        break;
+      }
+      looked += chunk.length;
+      setPhotoAi({ state: "working", note: `Looking at your photos... ${looked} of ${targets.length}` });
+    }
+    if (ideas.size > 0) {
+      // Keep the summary honest: small previews did go to the AI
+      setPlanSummary((prev) =>
+        prev.replace(/your photos never left this device\.?/i, "only small previews went to the AI, for name ideas."),
+      );
+      setOperations((prev) =>
+        prev.map((o) => {
+          const idea = ideas.get(o.fileId);
+          if (!idea || !o.originalName || idea === o.originalName) return o;
+          const usingOld = o.newFileName === o.suggestedName && o.newFileName !== o.originalName;
+          return { ...o, suggestedName: idea, ...(usingOld ? { newFileName: idea } : {}) };
+        }),
+      );
+    }
+    setPhotoAi(
+      failed && ideas.size === 0
+        ? { state: "error", note: "The AI couldn't be reached right now. Your photos are still sorted; try again in a minute." }
+        : {
+            state: "done",
+            note: `Got name ideas for ${ideas.size} ${ideas.size === 1 ? "photo" : "photos"}${failed ? " (the AI stopped partway)" : ""} from small previews. Tap Use on the ones you like.`,
+          },
+    );
+  };
+
   // THE finish button. Computer with folder access: save into a new folder right inside the user's
   // folder (no ZIP to deal with). Everywhere else: one-tap download / phone save.
   // If the browser blocks writing to the folder, fall back to the download so it still works.
@@ -1672,7 +1750,8 @@ export function FileOrganizerWorkspace() {
                   order by the date they were taken, in year and month folders,
                   keep their original name (like IMG_4021), and copies and
                   look-alikes are set aside. Up to {PHOTO_BATCH} at a time.
-                  Nothing is deleted, and your photos never leave this device.
+                  Nothing is deleted, and your photos never leave this device (unless you ask for AI
+                  name ideas, which sends small previews only).
                 </p>
               </div>
               <button
@@ -2361,6 +2440,37 @@ export function FileOrganizerWorkspace() {
                 </p>
               </div>
             </div>
+
+            {/* SORT MY PHOTOS: optional AI name ideas. Nothing is sent unless the user taps the button. */}
+            {photoRun && (
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-4 bg-violet-50 border border-violet-200 rounded-xl">
+                <Sparkles className="w-5 h-5 text-violet-600 shrink-0 hidden sm:block" aria-hidden="true" />
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-bold text-slate-900">
+                    {photoAi.state === "idle" ? "Want names that say what's in each photo?" : photoAi.note}
+                  </p>
+                  {photoAi.state === "idle" && (
+                    <p className="text-xs text-slate-600">
+                      {privateMode
+                        ? "Turn off Private Mode first. Then the AI can look at small previews of your photos."
+                        : "Optional: the AI looks at small previews of these photos (nothing else is sent) and suggests names like \"Houseplant new leaf\". You choose which to use."}
+                    </p>
+                  )}
+                </div>
+                {(photoAi.state === "idle" || photoAi.state === "error") && (
+                  <button
+                    type="button"
+                    disabled={privateMode}
+                    onClick={() => void getAiPhotoIdeas()}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold text-white bg-violet-600 hover:bg-violet-700 disabled:opacity-45 rounded-xl cursor-pointer shrink-0"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>{photoAi.state === "error" ? "Try Again" : "Get AI Name Ideas"}</span>
+                  </button>
+                )}
+                {photoAi.state === "working" && <Loader2 className="w-5 h-5 text-violet-600 animate-spin shrink-0" />}
+              </div>
+            )}
 
             {/* NAME IDEAS: Prospers never renames on its own. It recommends, the user decides. */}
             {(() => {
