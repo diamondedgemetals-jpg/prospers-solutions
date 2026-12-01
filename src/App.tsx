@@ -18,6 +18,9 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  Bookmark,
+  CircleHelp,
+  Settings,
 } from 'lucide-react';
 import { FileOrganizerWorkspace } from './components/FileOrganizerWorkspace';
 import { MarkdownReport } from './components/MarkdownReport';
@@ -642,7 +645,7 @@ export default function App() {
   return (
     <div className="app-bold min-h-screen flex flex-col bg-slate-50 text-slate-900">
       {/* Strict 3-Zone Top Bar Contract (hidden when printing PDF) */}
-      <header className="sticky top-0 z-20 bg-white border-b border-slate-200 px-6 py-3.5 print:hidden">
+      <header className="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 sm:px-6 py-3 sm:py-3.5 print:hidden">
         <div className="max-w-[1200px] mx-auto flex items-center justify-between gap-8">
           <button
             type="button"
@@ -720,57 +723,34 @@ export default function App() {
           </div>
         </div>
 
-        {/* Compact mobile navigation row */}
-        <div className="flex md:hidden items-center gap-4 pt-3 mt-3 border-t border-slate-100 text-xs font-medium text-slate-600 overflow-x-auto">
-          <button
-            type="button"
-            onClick={() => setActiveView('research')}
-            className={`whitespace-nowrap shrink-0 ${
-              activeView === 'research' ? 'text-blue-700 font-semibold' : ''
-            }`}
-          >
-            Web Research
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveView('organizer')}
-            className={`whitespace-nowrap shrink-0 ${
-              activeView === 'organizer' ? 'text-blue-700 font-semibold' : ''
-            }`}
-          >
-            File Organizer
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveView('history')}
-            className={`whitespace-nowrap shrink-0 tabular-nums ${
-              activeView === 'history' ? 'text-blue-700 font-semibold' : ''
-            }`}
-          >
-            Saved Reports ({savedReports.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveView('how-it-works')}
-            className={`whitespace-nowrap shrink-0 ${
-              activeView === 'how-it-works' ? 'text-blue-700 font-semibold' : ''
-            }`}
-          >
-            How It Works
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveView('preferences')}
-            className={`whitespace-nowrap shrink-0 ${
-              activeView === 'preferences' ? 'text-blue-700 font-semibold' : ''
-            }`}
-          >
-            Preferences
-          </button>
-        </div>
+        {/* Phones: five big buttons with an icon and a short name (everything fits, nothing cut off) */}
+        <nav aria-label="Main" className="grid md:hidden grid-cols-5 gap-1 pt-2 mt-2.5 border-t border-slate-100">
+          {(
+            [
+              ['research', 'Research', Search],
+              ['organizer', 'Organizer', FolderOpen],
+              ['history', `Saved (${savedReports.length})`, Bookmark],
+              ['how-it-works', 'Help', CircleHelp],
+              ['preferences', 'Settings', Settings],
+            ] as const
+          ).map(([view, label, Icon]) => (
+            <button
+              key={view}
+              type="button"
+              onClick={() => setActiveView(view)}
+              aria-current={activeView === view ? 'page' : undefined}
+              className={`flex flex-col items-center justify-center gap-0.5 min-h-12 rounded-xl text-[11px] font-bold tabular-nums cursor-pointer ${
+                activeView === view ? 'bg-blue-50 text-blue-700' : 'text-slate-600 active:bg-slate-100'
+              }`}
+            >
+              <Icon className="w-5 h-5" aria-hidden="true" />
+              <span className="truncate max-w-full">{label}</span>
+            </button>
+          ))}
+        </nav>
       </header>
 
-      <main className="flex-1 max-w-[1200px] w-full mx-auto px-6 py-8 sm:py-10">
+      <main className="flex-1 max-w-[1200px] w-full mx-auto px-4 sm:px-6 py-6 sm:py-10">
         {/* Quick Workspace Switcher on Main Views */}
         {(activeView === 'research' || activeView === 'organizer') && (
           <div className="flex justify-center mb-8 print:hidden">

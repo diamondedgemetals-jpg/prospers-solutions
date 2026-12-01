@@ -28,6 +28,27 @@
   font-weight: 500 !important;
 }
 
+/* Phones and tablets (Android + iPhone, in the browser and the app):
+   - every button is at least 40 x 40 px, so it's easy to hit with a thumb
+   - text boxes use 16px text, so iPhone Safari doesn't zoom in when you tap them */
+@media (max-width: 639px), (pointer: coarse) {
+  button,
+  [role="tab"] {
+    min-height: 40px;
+    min-width: 40px;
+  }
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+  /* the little check boxes: a bigger box, and the whole line is tappable */
+  input[type="checkbox"] {
+    min-width: 20px;
+    min-height: 20px;
+  }
+}
+
 @media print {
   body {
     background: #ffffff;

@@ -1,3 +1,17 @@
+# Phone-friendly on Android and iPhone (web and app) (Nov 30, 2026)
+
+Every screen was checked on a small Android (360 wide), a large Android (412) and an iPhone (390, Safari's engine): research, organizer start, questions, review (Folders and List), "file picked", Other ways, finished screen, and Sort My Photos. **30 of 30 screens pass:** nothing wider than the screen, nothing hidden, every button easy to tap, no zooming.
+
+- **New phone menu:** five big buttons with an icon and short name (Research, Organizer, Saved, Help, Settings) instead of a text row that was cut off ("How...") with 16px-tall links.
+- **Every button at least 40 x 40 px on phones and tablets** (answer choices, the ✕ "leave out" buttons, folder tabs, Other ways, Cancel...). In the List view the whole area around each tick box is tappable.
+- **No more iPhone zoom-in** when tapping a text box (all text boxes use 16px text on phones).
+- **Phone wording:** "Pick photos or files on your phone", one big **Pick Files** button, no folder / drag / File Explorer talk (phones can't pick folders).
+- **List view on phones:** the full new location wraps instead of being cut off, and you can **rename files** (before, renaming was computer-only).
+- A bit more room on narrow screens (smaller side margins).
+- **Tested:** the phone check above (`tests/e2e/mobile_audit.py`), Sort My Photos file-by-file on the iPhone engine (all 10 photos correct), and all mock-user and new-path checks.
+
+---
+
 # Friendly names for everything the app creates (Nov 30, 2026)
 
 | Before | Now |

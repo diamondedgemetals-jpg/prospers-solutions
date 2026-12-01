@@ -9,9 +9,10 @@ Five runs that check every single file is accounted for, in the right folder, wi
 5. Every kind of file (60 MB, empty, emoji/accents, long names, same names, deep folders, a code project),
    plus the double-click Organize and Undo files run for real on disk
 
-Needs Python with `playwright pillow piexif python-docx openpyxl`, Google Chrome, and ffmpeg.
+Needs Python with `playwright` (plus `python -m playwright install webkit` for the iPhone check), ` pillow piexif python-docx openpyxl`, Google Chrome, and ffmpeg.
 
     npm run build && npx vite preview --port 4173 &
     python3 tests/e2e/make_data.py      # builds the test folders in /tmp/pt/data
     python3 tests/e2e/mock_users.py     # or: mock_users.py 1 3 5
+    python3 tests/e2e/mobile_audit.py   # every screen on Android (2 sizes) + iPhone Safari: fit, tap size, zoom
     python3 tests/e2e/new_paths.py      # save into a chosen folder, photo parts, folder drops, cancel, undo

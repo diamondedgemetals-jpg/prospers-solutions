@@ -1595,8 +1595,10 @@ export function FileOrganizerWorkspace() {
               Organize messy folders &amp; files into clean categories
             </h1>
             <p className="text-base text-slate-600 max-w-2xl mx-auto leading-relaxed">
-              Select any folder or batch of files from your computer. Prospers
-              Solutions inspects them, asks <strong>5 quick questions</strong>{" "}
+              {isSmallDevice()
+                ? "Pick photos or files on your phone. "
+                : "Select any folder or batch of files from your computer. "}
+              Prospers Solutions looks them over, asks <strong>5 quick questions</strong>{" "}
               to confirm your preferences, and organizes similar files into
               tidy, clearly named folders.
             </p>
@@ -1754,9 +1756,11 @@ export function FileOrganizerWorkspace() {
               </div>
               <div className="space-y-1">
                 <h2 className="text-base font-semibold text-slate-900">
-                  {canSaveIntoFolders()
-                    ? "Pick the folder you want to tidy up, or drag it here"
-                    : "Choose a folder or drop files from your File Explorer"}
+                  {isSmallDevice()
+                    ? "Pick the files you want to tidy up"
+                    : canSaveIntoFolders()
+                      ? "Pick the folder you want to tidy up, or drag it here"
+                      : "Choose a folder or drop files from your File Explorer"}
                 </h2>
                 <p className="text-xs text-slate-500 max-w-md mx-auto">
                   {privateMode
@@ -1778,6 +1782,19 @@ export function FileOrganizerWorkspace() {
                 </span>
               </label>
 
+              {isSmallDevice() ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    photoModeRef.current = false;
+                    filesInputRef.current?.click();
+                  }}
+                  className="inline-flex items-center justify-center gap-2 w-full px-6 py-3.5 text-base font-bold text-white bg-blue-600 rounded-2xl hover:bg-blue-700 active:bg-blue-800 cursor-pointer"
+                >
+                  <Upload className="w-5 h-5" />
+                  <span>Pick Files</span>
+                </button>
+              ) : (
               <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
                 <button
                   type="button"
@@ -1802,6 +1819,7 @@ export function FileOrganizerWorkspace() {
                   <span>{canSaveIntoFolders() ? "Pick Files Instead" : "Select Multiple Files"}</span>
                 </button>
               </div>
+              )}
               {canSaveIntoFolders() ? (
                 <p className="text-sm font-bold text-emerald-700">
                   Easiest: pick a folder. Your sorted folders are saved right back into it, with nothing
@@ -2384,7 +2402,9 @@ export function FileOrganizerWorkspace() {
                 <tbody className="divide-y divide-slate-100">
                   {filteredOperations.map((op) => (
                     <tr key={op.fileId} className="hover:bg-slate-50/70">
-                      <td className="py-3 px-4">
+                      <td className="py-1 px-2 sm:py-3 sm:px-4">
+                        {/* The whole box around the tick is tappable (easy with a thumb) */}
+                        <label className="flex items-center justify-center min-w-11 min-h-11 cursor-pointer">
                         <input
                           type="checkbox"
                           checked={op.approved}
@@ -2405,13 +2425,28 @@ export function FileOrganizerWorkspace() {
                           aria-label={`Include ${op.originalPath}`}
                           className="w-5 h-5 rounded border-slate-300 text-blue-600 accent-blue-600"
                         />
+                        </label>
                       </td>
-                      <td className="py-3 px-4 font-mono text-xs text-slate-600 sm:max-w-[220px] sm:truncate">
-                        <span className="block truncate">{op.originalPath}</span>
+                      <td className="py-3 px-4 font-mono text-xs text-slate-600 sm:max-w-[220px] sm:truncate max-sm:w-full">
+                        <span className="block max-sm:break-all sm:truncate">{op.originalPath}</span>
                         {/* Phones: the other columns are hidden, so say where it goes right here */}
-                        <span className="sm:hidden mt-1 block font-sans text-sm text-slate-900 break-words">
-                          → {op.targetFolder}/{op.newFileName}
+                        <span className="sm:hidden mt-1 block font-sans text-sm text-slate-900 break-all">
+                          → {op.targetFolder}/
                         </span>
+                        <input
+                          type="text"
+                          value={op.newFileName}
+                          aria-label={`New name for ${op.originalPath}`}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setOperations((prev) =>
+                              prev.map((item) =>
+                                item.fileId === op.fileId ? { ...item, newFileName: val, wasRenamed: true } : item,
+                              ),
+                            );
+                          }}
+                          className="sm:hidden mt-1 w-full px-2.5 py-2 font-mono bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:border-blue-600"
+                        />
                         <span className="sm:hidden mt-0.5 block font-sans text-xs text-slate-500">
                           {op.reason}
                         </span>
