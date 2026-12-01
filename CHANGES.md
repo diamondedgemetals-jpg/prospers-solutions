@@ -9,6 +9,7 @@
 - Whatever you arrange is exactly what gets saved: the Download, "Organize Inside My Folder" and the Undo files all follow your moves.
 - The old table is still there under **List**, for editing file names.
 - Photo runs keep the 500-at-a-time limit when putting files back.
+- **Going live is now automatic:** every update pushed to GitHub `main` deploys to Render by itself (Render is now linked to this repo through its GitHub app).
 - **Tested:** new tests for moving, renaming and the Left Out box. In a real browser: dragged a file, tapped one into a new folder, renamed it, left one out, and the downloaded ZIP matched exactly.
 
 ---
