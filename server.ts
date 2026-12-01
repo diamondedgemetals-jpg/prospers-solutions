@@ -239,7 +239,8 @@ async function startServer() {
   const app = express();
   // Render (and most hosts) sit behind one proxy: trust it so req.ip is the real visitor
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '4mb' }));
+  // 8 MB: room for up to 60 small photo previews (about 2.4 MB) on top of the file list
+  app.use(express.json({ limit: '8mb' }));
 
   // Let the phone app (Capacitor) and any sites listed in ALLOWED_ORIGINS call the API.
   const allowedOrigins = new Set(
@@ -855,6 +856,8 @@ Perform your First Assessment now:
           lastModified: string;
           previewSnippet?: string;
           takenDate?: string;
+          /** Small JPEG preview (base64) of a photo with an unclear name, so the AI can see what it shows */
+          preview?: string;
         }>;
         proposedCategories?: Array<{ name: string; description: string }>;
         answers?: Array<{ question: string; answer: string }>;
@@ -886,6 +889,21 @@ Perform your First Assessment now:
         batches.push(files.slice(offset, offset + CHUNK_SIZE));
       }
 
+      // Only well-formed, small previews are passed on (max 60 per request, 300 KB each)
+      let previewsLeft = 60;
+      const previewOf = (f: (typeof files)[number]): string | null => {
+        const p = f.preview;
+        if (typeof p !== 'string' || p.length === 0 || p.length > 300_000 || !/^[A-Za-z0-9+/]+=*$/.test(p)) return null;
+        if (previewsLeft <= 0) return null;
+        previewsLeft--;
+        return p;
+      };
+      const previews = new Map<string, string>();
+      for (const f of files) {
+        const p = previewOf(f);
+        if (p) previews.set(f.id, p);
+      }
+
       const planBatch = async (batch: typeof files) => {
         const compactBatch = batch.map((f) => ({
           fileId: f.id,
@@ -895,7 +913,9 @@ Perform your First Assessment now:
           modifiedDate: f.lastModified.slice(0, 10),
           ...(f.takenDate ? { photoTakenDate: f.takenDate.slice(0, 10) } : {}),
           ...(f.previewSnippet ? { snippet: f.previewSnippet.slice(0, 100) } : {}),
+          ...(previews.has(f.id) ? { hasPicture: true } : {}),
         }));
+        const pictures = batch.filter((f) => previews.has(f.id));
 
         const prompt = `You are Prospers Solutions File Organizer. The user has reviewed your first assessment, answered all 5 questions, and granted permission to organize and rename their files.
 
@@ -915,14 +935,31 @@ Instructions:
 1. Assign EVERY file in this batch (matching exact \`fileId\`) to a clean, well-named \`targetFolder\` (e.g. "Financial & Invoices/2026" or "Photos & Media") grouping similar files together according to the user's answers. Reuse the same folder names across files; do not invent near-duplicate folder names.
 2. Provide a clean \`newFileName\` (shown to the user as a name IDEA they can choose to use; files are never renamed automatically) that follows the user's naming preference while keeping the original file extension intact. If the user asked NOT to rename files or the filename is already clean, keep \`newFileName\` identical to \`name\`.
 3. Provide a brief 4-10 word \`reason\` explaining the grouping or rename.
-4. When a file has \`photoTakenDate\`, that is the real date the photo or video was taken: use it (not modifiedDate) for any date-based folders or date-prefixed names. Month folders should look like "03 - March" so they sort in order.`;
+4. When a file has \`photoTakenDate\`, that is the real date the photo or video was taken: use it (not modifiedDate) for any date-based folders or date-prefixed names. Month folders should look like "03 - March" so they sort in order.
+5. Files with \`hasPicture: true\` come with a small picture, sent after this text and labelled with its fileId. LOOK at each picture. Give it a \`newFileName\` that says what the photo shows in 2 to 6 plain everyday words (for example "Houseplant new leaf", "Copper wire bundle", "Electrical ballast label", "App home screen"), with the date in front when known, like "2026-11-30 - Houseplant new leaf.jpg". You may also use what the pictures show to group them into clear folders (for example "Plants", "Work Photos", "Documents & IDs").
+6. PRIVACY: if a picture shows a document, card or screen with personal information (ID or health card, licence, passport, certificate, lease, contract, bank or bill details), name only the KIND of item (for example "ID card front", "Birth certificate", "Lease page 8"). NEVER copy numbers, names, addresses, dates of birth, account details or any other personal details you can read in a picture into a file or folder name.`;
+        // Text first, then each picture with its fileId, so the AI can match them up
+        const contents = pictures.length
+          ? [
+              {
+                role: 'user',
+                parts: [
+                  { text: prompt },
+                  ...pictures.flatMap((f) => [
+                    { text: `Picture for fileId ${f.id} (${f.name}):` },
+                    { inlineData: { mimeType: 'image/jpeg', data: previews.get(f.id)! } },
+                  ]),
+                ],
+              },
+            ]
+          : prompt;
 
         try {
           const response = await generateWithRetryAndFallback(
             ai,
             {
               model: FAST_STRUCTURED_MODEL,
-              contents: prompt,
+              contents,
               config: {
                 responseMimeType: 'application/json',
                 responseSchema: {

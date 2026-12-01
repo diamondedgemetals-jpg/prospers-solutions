@@ -216,3 +216,32 @@ export async function fingerprintPicture(file: Blob, ext: string): Promise<Finge
     bitmap?.close();
   }
 }
+
+/**
+ * A small preview of a photo (longest side 384px, JPEG) for the AI to look at, so it can suggest a name
+ * that says what's in the picture. About 15-40 KB. Returns plain base64 (no "data:" prefix), or null
+ * if this browser can't draw the photo (e.g. iPhone HEIC in Chrome).
+ */
+export async function makePreview(file: Blob, ext: string, longest = 384): Promise<string | null> {
+  if (!DRAWABLE_EXTS.has(ext) || file.size > 60 * 1024 * 1024 || typeof createImageBitmap !== 'function') return null;
+  let bitmap: ImageBitmap | null = null;
+  try {
+    bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, longest / Math.max(bitmap.width, bitmap.height));
+    const w = Math.max(1, Math.round(bitmap.width * scale));
+    const h = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bitmap, 0, 0, w, h);
+    const url = canvas.toDataURL('image/jpeg', 0.6);
+    return url.startsWith('data:image/jpeg;base64,') ? url.slice('data:image/jpeg;base64,'.length) : null;
+  } catch {
+    return null;
+  } finally {
+    bitmap?.close();
+  }
+}

@@ -7,12 +7,14 @@ import {
   groupSimilar,
   readCameraDate,
   toLocalStamp,
+  makePreview,
 } from "../lib/photoTools";
 import { findProjectRoots, projectFolder, projectFor } from "../lib/projects";
 import { keepOriginalPhotoName, photoPlan } from "../lib/photoPlanner";
 import { apiFetch, readJson } from "../lib/api";
 import {
   choicesFromAnswers,
+  isCryptic,
   offlineAssessment,
   offlinePlan,
 } from "../lib/offlinePlanner";
@@ -106,6 +108,8 @@ type OrganizerStage =
   | "done";
 
 const MAX_FILES = 2000;
+/** Most photo previews sent to the AI in one run (the rest get date-based name ideas) */
+const PREVIEW_LIMIT = 60;
 /** Sort My Photos: how many photos go through in one run (the user taps "Next" for the rest) */
 export const PHOTO_BATCH = 500;
 /** Sort My Photos can take a whole phone gallery: it is worked through 500 at a time */
@@ -333,6 +337,14 @@ export function FileOrganizerWorkspace() {
       return localStorage.getItem("prospers.privateMode") === "1";
     } catch {
       return false;
+    }
+  });
+  // Let the AI look at small previews of photos with unclear names, so its name ideas say what's in them
+  const [photoLook, setPhotoLook] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("prospers-photo-look") !== "off";
+    } catch {
+      return true;
     }
   });
   const [offlineReason, setOfflineReason] = useState<"" | "private" | "auto">(
@@ -973,12 +985,31 @@ export function FileOrganizerWorkspace() {
         summary = plan.planSummary;
       } else if (toAi.length > 0) {
         try {
+          // Photos with names that say nothing (IMG_4021, 20261130_110447...): a small preview each,
+          // so the AI can see what's in them. Up to PREVIEW_LIMIT per run, about 2 MB in all.
+          const sendFiles: Array<ScannedFileMeta & { preview?: string }> = toAi.map((m) => ({ ...m }));
+          if (photoLook) {
+            const byIdRec = new Map(records.map((r) => [r.meta.id, r]));
+            let budget = 2_400_000;
+            let made = 0;
+            for (const m of sendFiles) {
+              if (made >= PREVIEW_LIMIT || budget <= 0) break;
+              if (!isCryptic(m.name)) continue;
+              const rec = byIdRec.get(m.id);
+              if (!rec) continue;
+              const preview = await makePreview(rec.file, m.extension.toLowerCase());
+              if (!preview || preview.length > 300_000) continue;
+              m.preview = preview;
+              budget -= preview.length;
+              made++;
+            }
+          }
           const response = await apiFetch("/api/files/organize", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               command,
-              files: toAi,
+              files: sendFiles,
               proposedCategories,
               answers: formattedAnswers,
             }),
@@ -1777,7 +1808,9 @@ export function FileOrganizerWorkspace() {
                 <p className="text-xs text-slate-500 max-w-md mx-auto">
                   {privateMode
                     ? 'Private Mode is on: nothing is sent anywhere. Everything is sorted right here on your device.'
-                    : 'Your files never leave your computer. Only file names, dates, and the first line of plain-text files are sent to plan your folders.'}
+                    : photoLook
+                      ? 'Your files stay on your device. To plan your folders we send file names, dates, the first line of plain-text files, and small previews of photos with unclear names (so the AI can suggest names). Turn on Private Mode to send nothing.'
+                      : 'Your files stay on your device. Only file names, dates, and the first line of plain-text files are sent to plan your folders.'}
                 </p>
               </div>
 
@@ -1793,6 +1826,27 @@ export function FileOrganizerWorkspace() {
                   device (works without internet, simpler names)
                 </span>
               </label>
+              {!privateMode && (
+                <label className="flex items-center justify-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={photoLook}
+                    onChange={(e) => {
+                      setPhotoLook(e.target.checked);
+                      try {
+                        localStorage.setItem("prospers-photo-look", e.target.checked ? "on" : "off");
+                      } catch {
+                        /* not saved: fine */
+                      }
+                    }}
+                    className="w-4 h-4 accent-blue-600"
+                  />
+                  <span>
+                    <span className="font-semibold">Photo name ideas:</span> let the AI look at small previews
+                    of photos with unclear names
+                  </span>
+                </label>
+              )}
 
               {isSmallDevice() ? (
                 <button
