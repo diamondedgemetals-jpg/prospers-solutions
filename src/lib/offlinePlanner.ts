@@ -64,7 +64,7 @@ export function tidyStem(stem: string): string {
     .replace(/(\s*\(\d+\))+$/, '')
     .replace(/[_\s]+copy$/i, '')
     .replace(/[_]+/g, ' ')
-    .replace(/\s*\.\s*/g, ' ')
+    .replace(/(?<!\d)\.|\.(?!\d)/g, ' ') // dots become spaces, except in numbers like 1.2.3
     .replace(/\s+-\s+|\s*--+\s*/g, ' - ')
     .replace(/\s+/g, ' ')
     .trim();

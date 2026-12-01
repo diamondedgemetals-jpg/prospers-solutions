@@ -1,3 +1,23 @@
+# Every file accounted for: 3 full mock-user passes, 6 fixes (Nov 30, 2026)
+
+Five mock users run end to end in a real browser, 3 times in a row. Every file is fingerprinted going in and checked coming out. All 8 checks passed on all 3 passes: no file lost, none doubled, none changed, all in the right folder (see `tests/e2e`).
+
+**Fixed (found by the mock users):**
+- **A file the AI forgot was silently dropped.** Now any file the AI skips is sorted by type, and a file the AI lists twice is only saved once.
+- **The screen could show a different folder than what got saved** (e.g. `../../Bills`). Folder names are now cleaned before they're shown.
+- **On phones, long photo names pushed the page wider than the screen**, which covered the Save button in Sort My Photos. Fixed.
+- **Evening files got tomorrow's date** (the app used world time; in BC anything after ~4–5 pm was a day ahead). Dates are now local.
+- **Folders more than 8 deep were skipped without a word.** Now up to 40 deep, and the app says so if anything is ever skipped.
+- **Software projects were taken apart** (package.json in one folder, README in another). A folder with a project file (package.json, requirements.txt, .sln and more) is now left exactly as it is, shown in the Left Out box with a plain note. Pulling it back in keeps its inner folders.
+
+**Also:** dragging a file near the top or bottom of the screen now scrolls the page, so far-away folders can be reached. Version numbers keep their dots (`v1.2.3 release notes`). "1 exact copy was" instead of "1 exact copies were".
+
+**Checked and working:** exact copies to Review Duplicates (never deleted); look-alike photos to Review Similar; photos by the date they were taken; "remove the old copies" only after each copy is checked; Undo Everything and the double-click Undo file put every file back byte for byte; 60 MB files, empty files, emoji/accented/Chinese names, very long names, same name in many folders, files with no type; system junk (.DS_Store, Thumbs.db, hidden files, node_modules) left alone.
+
+**Not tested here:** the live AI's own answers (simulated, including bad ones), a real phone, and the Windows double-click file (no Windows here).
+
+---
+
 # One big "Save Everything" button + "Where are my files?" (Nov 30, 2026)
 
 Built for people who aren't comfortable with computers: one clear finish step, and plain directions to find the result.

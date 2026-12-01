@@ -6,7 +6,9 @@ import {
   fingerprintPicture,
   groupSimilar,
   readCameraDate,
+  toLocalStamp,
 } from "../lib/photoTools";
+import { findProjectRoots, projectFolder, projectFor } from "../lib/projects";
 import { keepOriginalPhotoName, photoPlan } from "../lib/photoPlanner";
 import { apiFetch, readJson } from "../lib/api";
 import {
@@ -101,7 +103,8 @@ export const PHOTO_BATCH = 500;
 /** Sort My Photos can take a whole phone gallery: it is worked through 500 at a time */
 const MAX_PHOTO_FILES = 20000;
 const fileCap = (photoMode: boolean) => (photoMode ? MAX_PHOTO_FILES : MAX_FILES);
-const MAX_DEPTH = 8;
+/** Folders inside folders: deep enough for any real project; only a guard against loops. */
+const MAX_DEPTH = 40;
 const MAX_SNIPPETS = 150;
 const MAX_HASH_BYTES = 200 * 1024 * 1024;
 const DUPLICATES_FOLDER = "Review Duplicates";
@@ -618,7 +621,8 @@ export function FileOrganizerWorkspace() {
         relativePath,
         extension: ext,
         sizeBytes: file.size,
-        lastModified: new Date(file.lastModified || Date.now()).toISOString(),
+        // Local time, so a file saved at 9 pm in BC isn't labelled with tomorrow's date
+        lastModified: toLocalStamp(new Date(file.lastModified || Date.now())),
         previewSnippet: snippet,
       },
     };
@@ -682,6 +686,7 @@ export function FileOrganizerWorkspace() {
         const dirHandle = await win.showDirectoryPicker({ mode: "readwrite" });
         const scanned: LocalFileRecord[] = [];
         let hitLimit = false;
+        let tooDeep = 0;
         let snippets = 0;
         setScanProgress("Reading your folder...");
 
@@ -690,7 +695,10 @@ export function FileOrganizerWorkspace() {
           prefix: string,
           depth: number,
         ) => {
-          if (depth > MAX_DEPTH) return;
+          if (depth > MAX_DEPTH) {
+            tooDeep++;
+            return;
+          }
           const iterable = currentHandle as unknown as {
             values: () => AsyncIterable<
               FileSystemFileHandle | FileSystemDirectoryHandle
@@ -741,6 +749,12 @@ export function FileOrganizerWorkspace() {
         setRootDirHandle(dirHandle);
         setFolderLabel(dirHandle.name);
         await finishScan(scanned, hitLimit);
+        if (tooDeep > 0) {
+          // Never skip files without saying so
+          setScanLimitNote((prev) =>
+            `${prev ? prev + " " : ""}${tooDeep} ${tooDeep === 1 ? "folder was" : "folders were"} buried more than ${MAX_DEPTH} folders deep, so ${tooDeep === 1 ? "it was" : "they were"} left exactly as ${tooDeep === 1 ? "it is" : "they are"}.`,
+          );
+        }
         return;
       } catch (err) {
         setScanProgress("");
@@ -903,15 +917,32 @@ export function FileOrganizerWorkspace() {
         }
       }
 
+      // Every file is accounted for exactly once, whatever the AI sent back:
+      // a file listed twice keeps its first spot, and a file the AI skipped is sorted by type.
       const byId = new Map(records.map((r) => [r.meta.id, r]));
-      const merged: FileOrganizationOperation[] = [];
-      for (const op of aiOps) {
+      const placed = new Set<string>();
+      const firstPass = aiOps.filter((op) => {
         const rec = byId.get(op.fileId);
-        if (!rec) continue;
+        if (!rec || rec.meta.duplicateOfPath || placed.has(op.fileId)) return false;
+        placed.add(op.fileId);
+        return true;
+      });
+      const skippedByAi = toAi.filter((m) => !placed.has(m.id));
+      if (skippedByAi.length > 0) {
+        for (const op of offlinePlan(skippedByAi).operations) {
+          firstPass.push({ ...op, reason: `${op.reason} (sorted by type)` });
+        }
+      }
+
+      const merged: FileOrganizationOperation[] = [];
+      for (const op of firstPass) {
+        const rec = byId.get(op.fileId)!;
         const aiName = cleanFileName(op.newFileName, rec.meta.name);
         const keptName = keepOriginalPhotoName(aiName, rec.meta.name);
         merged.push({
           ...op,
+          // Clean the folder now, so what's on screen is exactly what gets saved
+          targetFolder: cleanFolderPath(op.targetFolder),
           newFileName: keptName,
           wasRenamed: keptName !== rec.meta.name,
           approved: true,
@@ -932,13 +963,41 @@ export function FileOrganizerWorkspace() {
         });
       }
 
+      // Software projects only work while their files stay together: leave them exactly as they are
+      const roots = findProjectRoots(records.map((r) => r.pathInRoot));
+      const projectFiles = new Map<string, number>();
+      if (roots.length > 0) {
+        for (const op of merged) {
+          const rec = byId.get(op.fileId);
+          const root = rec ? projectFor(rec.pathInRoot, roots) : null;
+          if (!rec || !root) continue;
+          const name = root.split("/").pop() || root;
+          projectFiles.set(name, (projectFiles.get(name) ?? 0) + 1);
+          Object.assign(op, {
+            approved: false,
+            targetFolder: projectFolder(rec.pathInRoot, root),
+            newFileName: rec.meta.name,
+            wasRenamed: false,
+            tag: "normal",
+            reason: `Part of the "${name}" software project, left as it is so it keeps working`,
+          });
+        }
+      }
+      const projectNote =
+        projectFiles.size > 0
+          ? ` ${projectFiles.size === 1 ? "1 software project" : `${projectFiles.size} software projects`} (${[...projectFiles]
+              .map(([n, c]) => `${n}, ${c} files`)
+              .join("; ")}) ${projectFiles.size === 1 ? "was" : "were"} left exactly as ${projectFiles.size === 1 ? "it is" : "they are"}, so ${projectFiles.size === 1 ? "it keeps" : "they keep"} working. ${projectFiles.size === 1 ? "It's" : "They're"} in the Left Out box if you want to include ${projectFiles.size === 1 ? "it" : "them"}.`
+          : "";
+
       const dupNote =
         health.duplicateCount > 0
-          ? ` ${health.duplicateCount} exact copies (${formatBytes(health.duplicateBytes)}) were set aside in "${DUPLICATES_FOLDER}" so you can decide what to delete.`
+          ? ` ${health.duplicateCount === 1 ? "1 exact copy" : `${health.duplicateCount} exact copies`} (${formatBytes(health.duplicateBytes)}) ${health.duplicateCount === 1 ? "was" : "were"} set aside in "${DUPLICATES_FOLDER}" so you can decide what to delete.`
           : "";
       setPlanSummary(
         (summary || `Organized ${merged.length} files into clean folders.`) +
-          dupNote,
+          dupNote +
+          projectNote,
       );
       setOperations(makeDestinationsUnique(merged));
       setSelectedFolderFilter("ALL");
@@ -2013,7 +2072,7 @@ export function FileOrganizerWorkspace() {
                   {planSummary}
                 </p>
                 <p className="text-sm font-bold text-blue-700">
-                  Move anything you like. When it looks right, tap Save Everything at the bottom.
+                  Move anything you like. When it looks right, tap {photoRun ? "Save" : "Save Everything"} at the bottom.
                 </p>
               </div>
             </div>

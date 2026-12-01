@@ -1,6 +1,6 @@
 // The drag-and-click folder view on the review screen.
 // Computer: drag any file into any folder. Phone: tap files to pick them, then tap a folder.
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { FileText, Folder, FolderPlus, Hand, Pencil, Plus, X } from "lucide-react";
 import type { FileOrganizationOperation } from "../types/files";
 import { LEFT_OUT, boardFolders, moveFiles, renameFolder } from "../lib/folderBoard";
@@ -22,6 +22,18 @@ export function FolderBoard({ operations, setOperations, maxApproved = Infinity,
   const [newName, setNewName] = useState<string>("");
   const [renaming, setRenaming] = useState<{ from: string; to: string } | null>(null);
   const dragIds = useRef<string[]>([]);
+
+  // While dragging, scroll the page when the pointer nears the top or bottom edge, so far-away
+  // folders can be reached (the Save bar covers the bottom, so that zone is taller).
+  useEffect(() => {
+    const onDragOver = (e: DragEvent) => {
+      if (dragIds.current.length === 0) return;
+      if (e.clientY < 90) window.scrollBy(0, -20);
+      else if (e.clientY > window.innerHeight - 160) window.scrollBy(0, 20);
+    };
+    window.addEventListener("dragover", onDragOver);
+    return () => window.removeEventListener("dragover", onDragOver);
+  }, []);
 
   const folders = useMemo(() => boardFolders(operations, newFolders), [operations, newFolders]);
   const leftOut = useMemo(() => operations.filter((o) => !o.approved), [operations]);
@@ -97,13 +109,16 @@ export function FolderBoard({ operations, setOperations, maxApproved = Infinity,
           e.dataTransfer.effectAllowed = "move";
           e.dataTransfer.setData("text/plain", op.newFileName);
         }}
-        onDragEnd={() => setHoverFolder("")}
+        onDragEnd={() => {
+          setHoverFolder("");
+          dragIds.current = [];
+        }}
         onClick={(e) => {
           e.stopPropagation();
           togglePick(op.fileId);
         }}
         title={`${op.originalPath}\n${op.reason}`}
-        className={`group flex items-center gap-2 px-2.5 py-2 rounded-lg border text-sm cursor-grab active:cursor-grabbing select-none transition-colors ${
+        className={`group min-w-0 flex items-center gap-2 px-2.5 py-2 rounded-lg border text-sm cursor-grab active:cursor-grabbing select-none transition-colors ${
           isPicked
             ? "bg-blue-600 border-blue-600 text-white"
             : inLeftOut
@@ -140,7 +155,7 @@ export function FolderBoard({ operations, setOperations, maxApproved = Infinity,
     }`;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 min-w-0">
       {/* What to do, in one line. Turns into a "move them" bar once files are picked. */}
       {picked.size === 0 ? (
         <p className="flex items-center gap-2 text-sm font-bold text-slate-700">
@@ -163,12 +178,12 @@ export function FolderBoard({ operations, setOperations, maxApproved = Infinity,
         </div>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 xl:grid-cols-3">
         {folders.map(({ folder, files }) => (
           <section
             key={folder}
             {...dropTarget(folder, (ids) => move(ids, folder))}
-            className={cardClass(folder, "flex flex-col bg-slate-50 border border-slate-200 rounded-xl transition-colors")}
+            className={cardClass(folder, "min-w-0 flex flex-col bg-slate-50 border border-slate-200 rounded-xl transition-colors")}
           >
             <header className="flex items-center gap-2 px-3 py-2.5 border-b border-slate-200">
               <Folder className="w-5 h-5 text-blue-600 shrink-0" fill="currentColor" fillOpacity={0.15} />
@@ -219,7 +234,7 @@ export function FolderBoard({ operations, setOperations, maxApproved = Infinity,
           {...dropTarget("__new__", (ids) => addFolder(ids))}
           className={cardClass(
             "__new__",
-            "flex flex-col justify-center gap-3 p-4 border-2 border-dashed border-slate-300 rounded-xl transition-colors",
+            "min-w-0 flex flex-col justify-center gap-3 p-4 border-2 border-dashed border-slate-300 rounded-xl transition-colors",
           )}
         >
           <div className="flex items-center gap-2 text-sm font-bold text-slate-700">
@@ -262,7 +277,7 @@ export function FolderBoard({ operations, setOperations, maxApproved = Infinity,
         {leftOut.length === 0 ? (
           <p className="px-4 pb-4 text-xs text-slate-500">Drop a file here to skip it. Nothing is deleted.</p>
         ) : (
-          <ul className="px-2 pb-2 grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3 max-h-60 overflow-y-auto">
+          <ul className="px-2 pb-2 grid gap-1.5 grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 max-h-60 overflow-y-auto">
             {leftOut.map((op) => fileChip(op, true))}
           </ul>
         )}

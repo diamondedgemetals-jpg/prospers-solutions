@@ -54,3 +54,15 @@ assert.deepEqual(board.map((f) => f.folder), ['Bills', 'New Folder', 'Photos/202
 assert.equal(board[0].files.length, 1);
 
 console.log('folder board tests passed');
+
+// ---------- Software projects stay together ----------
+import { findProjectRoots, projectFolder, projectFor } from '../src/lib/projects.ts';
+const paths = ['my-app/package.json', 'my-app/src/index.ts', 'my-app/web/package.json', 'notes.txt', 'package.json',
+  'games/Racer/Racer.sln', 'games/Racer/src/main.cs', 'ios/App/App.xcodeproj/project.pbxproj', 'ios/App/App/AppDelegate.swift', 'docs/readme.md'];
+const roots = findProjectRoots(paths);
+assert.deepEqual(roots.sort(), ['games/Racer', 'ios/App', 'my-app']);         // inner project folded in, picked folder ignored
+assert.equal(projectFor('my-app/web/package.json', roots), 'my-app');
+assert.equal(projectFor('docs/readme.md', roots), null);
+assert.equal(projectFolder('my-app/src/index.ts', 'my-app'), 'Projects/my-app/src');
+assert.equal(projectFolder('games/Racer/Racer.sln', 'games/Racer'), 'Projects/Racer');
+console.log('project tests passed');

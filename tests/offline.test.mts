@@ -61,3 +61,9 @@ const a = offlineAssessment(files as any);
 assert.equal(a.questions.length, 5);
 assert.ok(a.detectedPatterns.some((p) => /(doesn't say what it is|don't say what they are)/.test(p)));
 console.log('OFFLINE TESTS PASSED');
+
+// version numbers keep their dots
+import { tidyStem as tidy2 } from '../src/lib/offlinePlanner.ts';
+assert.equal(tidy2('v1.2.3.release.notes'), 'v1.2.3 release notes');
+assert.equal(tidy2('report.final.draft'), 'report final draft');
+console.log('VERSION NAME TESTS PASSED');
