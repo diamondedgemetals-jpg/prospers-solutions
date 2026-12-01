@@ -7,6 +7,7 @@ DATA = '/tmp/pt/data'
 APP = 'http://localhost:4173'
 JUNK = {'.DS_Store', 'Thumbs.db', 'desktop.ini', 'node_modules'}
 RESULTS = {}
+OURS = ('Sorted by Prospers', '_Organized_by_Prospers')
 
 
 def is_junk(rel):
@@ -30,7 +31,7 @@ def ext(path):
 def verify(label, inputs, outputs, left_out=(), expect=None):
     """inputs: inventory; outputs: [(path, sha)] (system files removed); expect(rel, out_path) -> problem or None"""
     problems, rows = [], []
-    outputs = [(p, s) for p, s in outputs if not p.split('/')[-1].startswith('_Organization_Summary') and '/_Undo/' not in '/' + p]
+    outputs = [(p, s) for p, s in outputs if not p.split('/')[-1].startswith(('_Organization_Summary', 'Read me - what went where')) and '/_Undo/' not in '/' + p]
     by_sha = {}
     for p, s in outputs:
         by_sha.setdefault(s, []).append(p)
@@ -193,9 +194,9 @@ def user1(b):
                out.push([p + n, [...new Uint8Array(dig)].map(x => x.toString(16).padStart(2, '0')).join('')]); } } }
       await walk(await root.getDirectoryHandle('Downloads'), ''); return out.sort(); }""")
     pg.close()
-    run = [t for t in tree if t[0].startswith('_Organized_by_Prospers')]
+    run = [t for t in tree if t[0].startswith(OURS)]
     run_folder = run[0][0].split('/')[0] if run else '?'
-    originals = [t for t in tree if not t[0].startswith('_Organized_by_Prospers')]
+    originals = [t for t in tree if not t[0].startswith(OURS)]
     print('\n[user 1] save bar said:', bar)
     print('[user 1] where-are-my-files:', steps)
     # Originals must be untouched
@@ -254,10 +255,10 @@ def user2(b):
     print('[user 2] save bar said:', bar)
     print('[user 2] "where to save" window opened:', len(calls), 'time(s)', calls)
     print('[user 2] where-are-my-files:', steps)
-    keep = [t for t in tree if not t[0].startswith('_Organized_by_Prospers')]
+    keep = [t for t in tree if not t[0].startswith(OURS)]
     print('[user 2] file already in the chosen folder:', keep)
     if keep != [('my old note.txt', hashlib.sha256(b'keep me').hexdigest())]: RESULTS['user2-existing'] = ['existing file changed']
-    outs = [(p.split('/', 1)[1], h) for p, h in tree if p.startswith('_Organized_by_Prospers') and '/_Undo/' not in p]
+    outs = [(p.split('/', 1)[1], h) for p, h in tree if p.startswith(OURS) and '/_Undo/' not in p]
 
     def expect(rel, out):
         folder, name = out.rsplit('/', 1) if '/' in out else ('', out)
@@ -399,9 +400,9 @@ def user4(b):
     pg.get_by_text('Where are my files?').wait_for(timeout=30000)
     msg = pg.locator('section p.text-sm, section p.sm\\:text-base').first.inner_text()
     after_save = opfs_tree(pg, 'Pictures')
-    run = [t for t in after_save if t[0].startswith('_Organized_by_Prospers')]
+    run = [t for t in after_save if t[0].startswith(OURS)]
     run_folder = run[0][0].split('/')[0]
-    left_behind = [t[0] for t in after_save if not t[0].startswith('_Organized_by_Prospers')]
+    left_behind = [t[0] for t in after_save if not t[0].startswith(OURS)]
     print(f'\n[run 4] "remove the old copies" ticked: {checked}')
     print(f'[run 4] finished screen: {msg}')
     print(f'[run 4] still in the old places after saving: {left_behind}')
@@ -468,9 +469,9 @@ def user5(b):
     r1 = subprocess.run(['sh', 'Organize-My-Files.sh'], cwd=disk, capture_output=True, text=True)
     print('\n[run 5] Organize file said:', r1.stdout.strip().splitlines()[-1] if r1.stdout.strip() else r1.stderr[:300])
     tree = [(i['rel'], i['sha']) for i in inventory(disk) if not i['rel'].endswith('.sh')]
-    run = [t for t in tree if t[0].startswith('_Organized_by_Prospers')]
+    run = [t for t in tree if t[0].startswith(OURS)]
     run_folder = run[0][0].split('/')[0] if run else '?'
-    stayed = [t[0] for t in tree if not t[0].startswith('_Organized_by_Prospers')]
+    stayed = [t[0] for t in tree if not t[0].startswith(OURS)]
     verify('Run 5b - double-click Organize file, moved for real on disk', inputs, [(p.split('/', 1)[1], h) for p, h in run], left_out=project)
     print('[run 5] left in old places (should only be system/hidden files):', stayed)
     if [x for x in stayed if not is_junk(x) and x not in project]: RESULTS['run5-organize-left'] = ['files not moved']

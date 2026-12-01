@@ -1,7 +1,7 @@
 """(B) photo parts into one chosen folder, (C) folder drops, (D) cancel, (E) undo for a chosen folder."""
 import re, json, sys, hashlib
 sys.path.insert(0, '/tmp/pt/scripts')
-from mock_users import opfs_loader, opfs_tree, save_picker_only, inventory, go_organizer, answer_and_organize, DATA
+from mock_users import OURS, opfs_loader, opfs_tree, save_picker_only, inventory, go_organizer, answer_and_organize, DATA
 from playwright.sync_api import sync_playwright
 ok = {}
 with sync_playwright() as p:
@@ -22,8 +22,8 @@ with sync_playwright() as p:
     save.click(); pg.get_by_text('Where are my files?').wait_for(timeout=60000)
     tree = opfs_tree(pg, 'SaveHere')
     calls = [c for c in pg.evaluate('window.__pickerCalls') if c.get('id') == 'prospers-save']
-    runs = sorted({t[0].split('/')[0] for t in tree if t[0].startswith('_Organized')})
-    photos = [t for t in tree if t[0].startswith('_Organized') and t[0].lower().endswith('.jpg')]
+    runs = sorted({t[0].split('/')[0] for t in tree if t[0].startswith(OURS)})
+    photos = [t for t in tree if t[0].startswith(OURS) and t[0].lower().endswith('.jpg')]
     src = {i['sha'] for i in inventory(f'{DATA}/u6-Many')}
     print(f'(B) "where to save" asked {len(calls)} time(s); sorted folders: {runs}; photos saved: {len(photos)} of 520; all match originals: {src == {h for _, h in photos}}')
     ok['B parts into one folder'] = len(calls) == 1 and len(runs) == 1 and len(photos) == 520 and src == {h for _, h in photos}
@@ -55,7 +55,7 @@ with sync_playwright() as p:
     bar = pg.locator('div.fixed.bottom-0').inner_text().replace('\n', ' | ')
     print('(C1) dropped folder, save bar:', bar[:150])
     pg.get_by_role('button', name='Save Everything').click(); pg.get_by_text('Where are my files?').wait_for(timeout=30000)
-    run = [t for t in opfs_tree(pg, 'Business') if t[0].startswith('_Organized')]
+    run = [t for t in opfs_tree(pg, 'Business') if t[0].startswith(OURS)]
     print(f'(C1) saved back into the dropped folder: {len([r for r in run if "/_Undo/" not in r[0]])} files')
     ok['C1 Chrome folder drop'] = 'inside "Business"' in bar and len([r for r in run if '/_Undo/' not in r[0]]) == 15
     pg.close()
@@ -91,7 +91,7 @@ with sync_playwright() as p:
         pg.get_by_role('button', name='Save Everything').click()
     import zipfile, io
     z = zipfile.ZipFile(io.BytesIO(open(d.value.path(), 'rb').read()))
-    got = sorted(hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist() if not n.endswith('/') and not n.startswith('_Organization'))
+    got = sorted(hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist() if not n.endswith('/') and not n.startswith(('_Organization', 'Read me')))
     want = sorted(i['sha'] for i in inventory(f'{DATA}/u2-Business') if not any(s in ('Thumbs.db',) or s.startswith('.') for s in i['rel'].split('/')))
     print(f'(C2) dropped folder read in batches: {len(got)} of {len(want)} files in the download, all match: {got == want}')
     ok['C2 Safari/Firefox folder drop'] = got == want
@@ -111,10 +111,17 @@ with sync_playwright() as p:
     print('(D) closed the "where to save" window: still on the review screen, nothing saved:', still)
     ok['D cancel does nothing'] = still
     pg.get_by_role('button', name='Save Everything').click(); pg.get_by_text('Where are my files?').wait_for(timeout=30000)
-    n = len([t for t in opfs_tree(pg, 'SaveHere') if t[0].startswith('_Organized') and '/_Undo/' not in t[0]])
+    first = opfs_tree(pg, 'SaveHere')
+    n = len([t for t in first if t[0].startswith(OURS) and '/_Undo/' not in t[0]])
+    # (F) save again straight away: must get its own "(2)" folder, never mix into the first
+    pg.get_by_role('button', name='Back to File List').click()
+    pg.get_by_role('button', name='Save Everything').click(); pg.get_by_text('Where are my files?').wait_for(timeout=30000)
+    folders = sorted({t[0].split('/')[0] for t in opfs_tree(pg, 'SaveHere') if t[0].startswith(OURS)})
+    print('(F) two saves in a row made these folders:', folders)
+    ok['F second save gets its own folder'] = len(folders) == 2 and folders[1] == folders[0] + ' (2)'
     pg.get_by_role('button', name='Undo Everything').click(); pg.get_by_text(re.compile('^Undone')).wait_for(timeout=30000)
     after = opfs_tree(pg, 'SaveHere')
-    print(f'(E) saved {n} files into the chosen folder; after Undo the folder holds: {[t[0] for t in after]}')
-    ok['E undo chosen folder'] = n > 0 and [t[0] for t in after] == ['my old note.txt']
+    print(f'(E) saved {n} files; after Undo of the 2nd save the folder holds the 1st save + the old note, unchanged: {after == first}')
+    ok['E undo removes only the latest save'] = n > 0 and after == first
     b.close()
 print('\nRESULTS:', ok)

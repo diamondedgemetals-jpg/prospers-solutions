@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   buildScripts, cleanFileName, cleanFolderPath, findExactDuplicates, isOldFile,
-  makeDestinationsUnique, runFolderName, ORGANIZED_FOLDER_PREFIX,
+  makeDestinationsUnique, runFolderName, ORGANIZED_FOLDER_PREFIX, isOurSortedFolder,
 } from '../src/lib/organizerSafety.ts';
 
 // names & folders
@@ -44,7 +44,13 @@ const dup = await findExactDuplicates(
 assert.deepEqual([...dup.entries()], [['a', 'b']]);
 assert.ok(!hashed.includes('d'), 'unique-size file should not be hashed');
 
-assert.match(runFolderName(new Date(2026, 10, 20, 9, 7)), /^_Organized_by_Prospers_2026-11-20_0907$/);
+assert.equal(runFolderName(new Date(2026, 10, 20, 9, 7)), 'Sorted by Prospers - Nov 20, 2026 at 9.07 am');
+assert.equal(runFolderName(new Date(2026, 10, 30, 21, 23)), 'Sorted by Prospers - Nov 30, 2026 at 9.23 pm');
+assert.equal(runFolderName(new Date(2026, 0, 1, 0, 5)), 'Sorted by Prospers - Jan 1, 2026 at 12.05 am');
+assert.equal(runFolderName(new Date(2026, 5, 1, 12, 0)), 'Sorted by Prospers - Jun 1, 2026 at 12.00 pm');
+assert.ok(!/[<>:"\/\\|?*]/.test(runFolderName()), 'safe on Windows');
+assert.ok(isOurSortedFolder(runFolderName()) && isOurSortedFolder('_Organized_by_Prospers_2026-11-20_0907'));
+assert.ok(!isOurSortedFolder('Sorted photos'));
 
 // Real run of the Mac/Linux scripts on awkward names
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'org-'));

@@ -2,16 +2,31 @@
 // duplicate detection, and Windows / Mac apply + undo scripts.
 // No React or browser-only code here, so it can be tested with plain Node.
 
+/** New name for the folder each run creates, e.g. "Sorted by Prospers - Nov 30, 2026 at 9.23 pm" */
+export const SORTED_FOLDER_PREFIX = 'Sorted by Prospers';
+/** Name used before Dec 2026: still recognised, so the app never re-sorts its own results */
 export const ORGANIZED_FOLDER_PREFIX = '_Organized_by_Prospers';
 export const OLD_FILE_DAYS = 365;
 
-/** Folder name for one organizing run, e.g. "_Organized_by_Prospers_2026-11-20_0937". */
-export function runFolderName(now: Date = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${ORGANIZED_FOLDER_PREFIX}_${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(
-    now.getDate()
-  )}_${pad(now.getHours())}${pad(now.getMinutes())}`;
+/** A folder the app made in an earlier run (new or old name). */
+export function isOurSortedFolder(name: string): boolean {
+  return name.startsWith(SORTED_FOLDER_PREFIX) || name.startsWith(ORGANIZED_FOLDER_PREFIX);
 }
+
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * Folder name for one organizing run, easy to read and safe on Windows, Mac and Linux:
+ * "Sorted by Prospers - Nov 30, 2026 at 9.23 pm" (no colons or slashes).
+ */
+export function runFolderName(now: Date = new Date()): string {
+  const h = now.getHours();
+  const time = `${h % 12 || 12}.${String(now.getMinutes()).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
+  return `${SORTED_FOLDER_PREFIX} - ${SHORT_MONTHS[now.getMonth()]} ${now.getDate()}, ${now.getFullYear()} at ${time}`;
+}
+
+/** "Read me" file saved next to the sorted folders */
+export const SUMMARY_FILE_NAME = 'Read me - what went where.txt';
 
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
@@ -145,7 +160,7 @@ export async function findExactDuplicates(
 export interface ScriptMove {
   /** Path of the file inside the selected folder, e.g. "Scans/IMG_1.jpg" */
   from: string;
-  /** Destination inside the selected folder, e.g. "_Organized_by_Prospers_.../Photos/Beach.jpg" */
+  /** Destination inside the selected folder, e.g. "Sorted by Prospers - Nov 30, 2026 at 9.23 pm/Photos/Beach.jpg" */
   to: string;
 }
 
@@ -162,7 +177,8 @@ function psScript(title: string, moves: ScriptMove[], undo: boolean): string {
     '$ErrorActionPreference = "Continue"',
     '$base = $PSScriptRoot',
     "if ((Split-Path -Leaf $base) -eq '_Undo') { $base = Split-Path -Parent $base }",
-    `if ((Split-Path -Leaf $base) -like '${ORGANIZED_FOLDER_PREFIX}*') { $base = Split-Path -Parent $base }`,
+    `$leaf = Split-Path -Leaf $base`,
+    `if ($leaf -like '${SORTED_FOLDER_PREFIX}*' -or $leaf -like '${ORGANIZED_FOLDER_PREFIX}*') { $base = Split-Path -Parent $base }`,
     'Set-Location -LiteralPath $base',
     '$moved = 0; $skipped = 0',
     'function Move-One([string]$from, [string]$to) {',
@@ -195,7 +211,7 @@ function shScript(title: string, moves: ScriptMove[], undo: boolean): string {
     '# It never overwrites a file: if something is already in the way, that file is skipped.',
     'base="$(cd "$(dirname "$0")" && pwd)"',
     'if [ "$(basename "$base")" = "_Undo" ]; then base="$(dirname "$base")"; fi',
-    `case "$(basename "$base")" in ${ORGANIZED_FOLDER_PREFIX}*) base="$(dirname "$base")";; esac`,
+    `case "$(basename "$base")" in "${SORTED_FOLDER_PREFIX}"*|${ORGANIZED_FOLDER_PREFIX}*) base="$(dirname "$base")";; esac`,
     'cd "$base" || exit 1',
     'moved=0; skipped=0',
     'move_one() {',
@@ -231,7 +247,7 @@ Windows: right-click the .ps1 file and choose "Run with PowerShell".
 Mac:     open Terminal, type  sh  and a space, drag the .sh file into the window, press Enter.
 
 If these files came in a download, first move them into the folder you organized.
-If they are already inside an "_Organized_by_Prospers..." folder, run them right where they are.
+If they are already inside a "Sorted by Prospers..." folder, run them right where they are.
 
 Nothing is ever deleted or overwritten. If a file is already in the way, it is skipped and listed.
 `;

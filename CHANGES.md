@@ -1,3 +1,19 @@
+# Friendly names for everything the app creates (Nov 30, 2026)
+
+| Before | Now |
+|---|---|
+| `_Organized_by_Prospers_2026-11-30_2123` | `Sorted by Prospers - Nov 30, 2026 at 9.23 pm` |
+| `Your-photos-Prospers.zip` | `Your photos - Sorted by Prospers.zip` |
+| `Your-photos-part-2-of-3-Prospers.zip` | `Your photos - Sorted by Prospers (part 2 of 3).zip` |
+| `_Organization_Summary.txt` | `Read me - what went where.txt` |
+
+- Safe on Windows, Mac and Linux (no colons or slashes).
+- **Never mixes two saves:** saving twice in the same minute makes "... at 9.23 pm (2)", so Undo only ever removes that one save.
+- **Old names still recognised:** folders called `_Organized_by_Prospers...` from earlier versions are still skipped when you sort a folder again, and the double-click Organize/Undo files work inside either name.
+- **Tested:** name and Windows-safety tests; the real double-click Organize + Undo files with the new name (spaces and comma); two saves in a row; a folder holding old- and new-name results (only the 3 real files were picked up); all 5 mock-user runs and all new-path checks pass.
+
+---
+
 # No more ZIPs on Chrome and Edge + drag a whole folder in (Nov 30, 2026)
 
 - **Save Everything never makes a ZIP on Chrome/Edge computers:**

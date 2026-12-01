@@ -47,12 +47,14 @@ import type {
   ScannedFileMeta,
 } from "../types/files";
 import {
-  ORGANIZED_FOLDER_PREFIX,
+  SUMMARY_FILE_NAME,
+  isOurSortedFolder,
   SCRIPTS_README,
   STARTER_STYLES,
   buildScripts,
   cleanFileName,
   cleanFolderPath,
+  cleanSegment,
   findExactDuplicates,
   isOldFile,
   loadSavedStyles,
@@ -152,7 +154,7 @@ function isSkippedPath(path: string): boolean {
     .some(
       (seg) =>
         SKIP_NAMES.has(seg) ||
-        seg.startsWith(ORGANIZED_FOLDER_PREFIX) ||
+        isOurSortedFolder(seg) ||
         seg.startsWith("."),
     );
 }
@@ -220,6 +222,21 @@ async function writeTextFile(
   const w = await handle.createWritable();
   await w.write(text);
   await w.close();
+}
+
+/** A folder name that isn't taken yet: "Name", then "Name (2)", "Name (3)"... */
+async function freeFolderName(dir: FileSystemDirectoryHandle, wanted: string): Promise<string> {
+  const taken = async (name: string) => {
+    try {
+      await dir.getDirectoryHandle(name);
+      return true;
+    } catch {
+      return fileExists(dir, name);
+    }
+  };
+  let name = wanted;
+  for (let n = 2; await taken(name); n++) name = `${wanted} (${n})`;
+  return name;
 }
 
 /** Copy a file into a folder under a name that is guaranteed not to replace anything. */
@@ -1110,7 +1127,8 @@ export function FileOrganizerWorkspace() {
     setApplyProgressCount(0);
     setStage("applying");
 
-    const runFolder = reuseRunFolder ?? runFolderName();
+    // A brand-new folder every time (photo parts reuse theirs on purpose)
+    const runFolder = reuseRunFolder ?? (await freeFolderName(dest, runFolderName()));
     const entries: AppliedEntry[] = [];
     let failed = 0;
 
@@ -1279,15 +1297,11 @@ export function FileOrganizerWorkspace() {
     );
   };
 
-  /** Name for what we save: "Your-photos-part-2-of-3" */
+  /** Name for what we save: "Your photos - Sorted by Prospers (part 2 of 3)" */
   const saveBaseName = () => {
-    const base =
-      (folderLabel || "Organized-Files")
-        .replace(/[^a-zA-Z0-9_-]+/g, "-")
-        .replace(/^-|-$/g, "") || "Organized-Files";
-    return photoBatch && photoBatch.parts > 1
-      ? `${base}-part-${photoBatch.part}-of-${photoBatch.parts}`
-      : base;
+    const label = cleanSegment(folderLabel || "My files").slice(0, 60) || "My files";
+    const base = `${label} - Sorted by Prospers`;
+    return photoBatch && photoBatch.parts > 1 ? `${base} (part ${photoBatch.part} of ${photoBatch.parts})` : base;
   };
 
   const summaryText = (ops: FileOrganizationOperation[]) =>
@@ -1327,7 +1341,7 @@ export function FileOrganizerWorkspace() {
             saved++;
             if (saved % 10 === 0) setApplyProgressCount(saved);
           }
-          await writeToPhone(`${baseName}/_Organization_Summary.txt`, new Blob([summaryText(ops)], { type: "text/plain" }));
+          await writeToPhone(`${baseName}/${SUMMARY_FILE_NAME}`, new Blob([summaryText(ops)], { type: "text/plain" }));
           setAppliedEntries([]);
           setAppliedRunFolder("");
           setAppliedSummaryMessage(
@@ -1362,10 +1376,10 @@ export function FileOrganizerWorkspace() {
             compression: "STORE",
           });
         }
-        zip.file("_Organization_Summary.txt", summaryText(parts[i]), { compression: "DEFLATE" });
+        zip.file(SUMMARY_FILE_NAME, summaryText(parts[i]), { compression: "DEFLATE" });
         const blob = await zip.generateAsync({ type: "blob" });
         const name =
-          parts.length > 1 ? `${baseName}-${i + 1}-of-${parts.length}-Prospers.zip` : `${baseName}-Prospers.zip`;
+          parts.length > 1 ? `${baseName} - download ${i + 1} of ${parts.length}.zip` : `${baseName}.zip`;
         await triggerDownload(blob, name);
         zipNames.push(name);
         // Give the browser a moment between downloads
@@ -1381,7 +1395,7 @@ export function FileOrganizerWorkspace() {
           ` Your original files were not changed.${nextNote}`,
       );
       const fileWord =
-        zipNames.length > 1 ? `the ${zipNames.length} files starting "${baseName}-1-of"` : `"${zipNames[0]}"`;
+        zipNames.length > 1 ? `the ${zipNames.length} files starting "${baseName}"` : `"${zipNames[0]}"`;
       setWhereSteps(
         isSmallDevice()
           ? [
@@ -1436,6 +1450,7 @@ export function FileOrganizerWorkspace() {
       }
       if (target) {
         const reuse = photoRun && photoSaveRef.current ? target.runFolder : undefined;
+        if (!reuse) target = { ...target, runFolder: await freeFolderName(target.dest, target.runFolder) };
         const ok = await handleApplyDirectlyToDisk(target.dest, target.dest.name, reuse ?? target.runFolder);
         if (ok) {
           if (photoRun) photoSaveRef.current = target;
