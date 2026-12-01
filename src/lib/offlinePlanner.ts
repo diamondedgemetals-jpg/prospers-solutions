@@ -43,7 +43,7 @@ export function kindOf(file: Pick<ScannedFileMeta, 'name' | 'extension'>): { fol
 
 /** Names a person can't read: IMG_4021, PXL_2024..., DSC_0012, Scan_003, Untitled, Document (1) */
 const CRYPTIC =
-  /^(img|image|dsc|dscn|dcim|pxl|mvimg|vid|video|photo|pic|picture|screenshot|screen ?shot|screen recording|scan|scanned|untitled|document|doc|new document|file|download|audio|recording|whatsapp image|whatsapp video)[\s_.\-]*([0-9][0-9_.\-\s]*(at[\s_]*[0-9][0-9_.\s]*)?(am|pm)?(wa\d+)?)?([\s_-]*(copy|\(\d+\)))*$/i;
+  /^(img|image|dsc|dscn|dcim|pxl|mvimg|vid|video|photo|pic|picture|screenshot|screen ?shot|screen recording|scan|scanned|untitled|document|doc|new document|file|download|audio|recording|whatsapp image|whatsapp video|fb[\s_]?img|received|snapchat|signal|telegram)[\s_.\-]*([0-9][0-9_.\-\s]*(at[\s_]*[0-9][0-9_.\s]*)?(am|pm)?(wa\d+)?)?([\s_-]*(copy|\(\d+\)))*$/i;
 
 /** Find a date written inside a name: 20240312, 2024-03-12, 2024_03_12 */
 export function dateInName(stem: string): string | null {
@@ -72,8 +72,18 @@ export function tidyStem(stem: string): string {
   return s;
 }
 
+/** Photo and video types: a name made only of numbers there was made by a camera or app */
+const MEDIA_EXTS = new Set(['jpg', 'jpeg', 'png', 'heic', 'heif', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'avif', 'dng',
+  'mp4', 'mov', 'm4v', 'avi', 'mkv', 'webm', '3gp', 'wmv']);
+
 export function isCryptic(name: string): boolean {
-  return CRYPTIC.test(stemOf(name).trim());
+  const stem = stemOf(name).trim();
+  if (CRYPTIC.test(stem)) return true;
+  // "20261130_110447.jpg" (Samsung camera), "1795805751915.jpg" (Android apps), "727.jpg":
+  // no words at all, so the name says nothing about the photo.
+  // (Documents keep number names: "10045.pdf" may well be an invoice number.)
+  const ext = name.slice(stemOf(name).length + 1).toLowerCase();
+  return MEDIA_EXTS.has(ext) && !/[a-z]/i.test(stem);
 }
 
 // ---------- The 5 questions ----------

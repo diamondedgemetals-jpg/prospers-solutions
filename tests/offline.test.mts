@@ -67,3 +67,20 @@ import { tidyStem as tidy2 } from '../src/lib/offlinePlanner.ts';
 assert.equal(tidy2('v1.2.3.release.notes'), 'v1.2.3 release notes');
 assert.equal(tidy2('report.final.draft'), 'report final draft');
 console.log('VERSION NAME TESTS PASSED');
+
+// Samsung and Android number-only photo names
+import { isCryptic as cryptic2, offlinePlan as plan2 } from '../src/lib/offlinePlanner.ts';
+import { dateTimeInName, toLocalStamp } from '../src/lib/photoTools.ts';
+for (const n of ['20261130_110447.jpg', '1795805751915.jpg', '727.jpg', '2026-06-13_-_727.jpg', 'FB_IMG_1795805751915.jpg', '20240101_120000.mp4'])
+  assert.ok(cryptic2(n), `photo name says nothing: ${n}`);
+for (const n of ['10045.pdf', '2024.xlsx', '1099.pdf', 'Beach 2024.jpg'])
+  assert.ok(!cryptic2(n), `keep this name: ${n}`);
+assert.equal(dateTimeInName('1795805751915.jpg'), toLocalStamp(new Date(1795805751915)));
+assert.equal(dateTimeInName('FB_IMG_1795805751915.jpg'), toLocalStamp(new Date(1795805751915)));
+assert.equal(dateTimeInName('1600000000.jpg'), toLocalStamp(new Date(1600000000 * 1000)));
+assert.equal(dateTimeInName('9999999999999.jpg'), null);                 // far future: not a date
+assert.equal(dateTimeInName('20261130_110447.jpg'), '2026-11-30T11:04:47');
+const sam = plan2([{ id: '1', name: '20261130_110447.jpg', relativePath: '20261130_110447.jpg', extension: 'jpg', sizeBytes: 1,
+  lastModified: '2026-11-30T21:00:00', takenDate: '2026-11-30T11:04:47' }], { groupBy: 'kind', tidyNames: true, datePrefix: true, oldFilesAside: true, installersAside: true });
+assert.equal(sam.operations[0].newFileName, 'Photo 2026-11-30 (20261130_110447).jpg');
+console.log('SAMSUNG/ANDROID NAME TESTS PASSED');

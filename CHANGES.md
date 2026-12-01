@@ -1,3 +1,15 @@
+# Samsung and Android photo names (Nov 30, 2026)
+
+Found by running Paul's own 20 files through Prospers:
+
+- **Samsung camera names** like `20261130_110447.jpg` were turned into `2026-11-30 - 20261130 110447.jpg` (date twice, no "Photo"). Now: `Photo 2026-11-30 (20261130_110447).jpg`, like `IMG_` names already were.
+- **Android app names that are one long number** (`1795805751915.jpg`, `FB_IMG_1795805751915.jpg`) hold the date the photo was saved. Prospers now reads it (Nov 27, 2026) instead of using today's date.
+- Facebook (`FB_IMG_`), `received_`, Snapchat, Signal and Telegram photo names are recognised as names that don't describe the photo.
+- Number-only **document** names are left alone (`10045.pdf` may be an invoice number).
+- **Tested:** new name tests; Paul's 20 files (all accounted for, 1 exact copy set aside, correct dates); all mock-user and new-path checks.
+
+---
+
 # Phone-friendly on Android and iPhone (web and app) (Nov 30, 2026)
 
 Every screen was checked on a small Android (360 wide), a large Android (412) and an iPhone (390, Safari's engine): research, organizer start, questions, review (Folders and List), "file picked", Other ways, finished screen, and Sort My Photos. **30 of 30 screens pass:** nothing wider than the screen, nothing hidden, every button easy to tap, no zooming.

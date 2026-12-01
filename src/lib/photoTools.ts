@@ -30,6 +30,16 @@ function plausibleYear(y: number): boolean {
 
 /** Date (and time if present) written in a file name: IMG_20240312_143205, 2024-03-12 14.32.05, PXL_20240312... */
 export function dateTimeInName(name: string): string | null {
+  // Android apps often name photos with the moment they were saved, as a long number:
+  // "1795805751915.jpg" or "FB_IMG_1795805751915.jpg" = Nov 27, 2026 at 10.55 am
+  const stamp = name.replace(/\.[a-z0-9]{2,5}$/i, '').match(/^(?:[a-z]+[_-])*(\d{13}|\d{10})(?:[_-]\d{1,4})?$/i);
+  if (stamp) {
+    const n = Number(stamp[1]);
+    const d = new Date(stamp[1].length === 13 ? n : n * 1000);
+    if (!Number.isNaN(d.getTime()) && d.getFullYear() >= 2005 && d.getTime() <= Date.now() + 86_400_000) {
+      return toLocalStamp(d);
+    }
+  }
   const m = name.match(
     /(19\d{2}|20\d{2})[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])(?:[\s_T-]*(?:at\s*)?([01]\d|2[0-3])[-_.:h]?([0-5]\d)[-_.:m]?([0-5]\d)?)?/i
   );
