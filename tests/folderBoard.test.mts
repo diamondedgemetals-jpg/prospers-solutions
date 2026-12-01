@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import { LEFT_OUT, boardFolders, moveFiles, renameFolder } from '../src/lib/folderBoard.ts';
+
+const op = (fileId: string, targetFolder: string, approved = true, tag: 'normal' | 'duplicate' = 'normal') =>
+  ({ fileId, targetFolder, approved, reason: 'AI reason', tag, newFileName: `${fileId}.pdf` });
+
+const start = [op('a', 'Bills'), op('b', 'Bills'), op('c', 'Photos/2024/03 - March'), op('d', 'Review Duplicates', true, 'duplicate')];
+
+// Move one file: folder, reason and label change; nothing else does
+let r = moveFiles(start, ['a'], 'Receipts');
+assert.equal(r.ops[0].targetFolder, 'Receipts');
+assert.equal(r.ops[0].reason, 'You moved this here');
+assert.equal(r.ops[1], start[1]);
+assert.equal(r.blocked, 0);
+
+// Moving a copy out of Review Duplicates drops the "Copy" label
+r = moveFiles(start, ['d'], 'Bills');
+assert.equal(r.ops[3].tag, 'normal');
+
+// Dropping on its own folder changes nothing visible
+r = moveFiles(start, ['a'], 'Bills');
+assert.equal(r.ops[0].reason, 'AI reason');
+
+// Move several at once
+r = moveFiles(start, ['a', 'b'], 'Tax');
+assert.deepEqual(r.ops.filter((o) => o.targetFolder === 'Tax').map((o) => o.fileId), ['a', 'b']);
+
+// Folder names are cleaned (no slashes-up, no bad characters)
+r = moveFiles(start, ['a'], '../Bad:Name');
+assert.equal(r.ops[0].targetFolder, 'Bad-Name');
+
+// Left Out tray and putting back
+r = moveFiles(start, ['b'], LEFT_OUT);
+assert.equal(r.ops[1].approved, false);
+assert.equal(r.ops[1].targetFolder, 'Bills');
+r = moveFiles(r.ops, ['b'], 'Bills');
+assert.equal(r.ops[1].approved, true);
+
+// Photo limit: can't put back past the cap
+const capped = [op('a', 'X'), op('b', 'X', false), op('c', 'X', false)];
+r = moveFiles(capped, ['b', 'c'], 'X', 2);
+assert.equal(r.ops.filter((o) => o.approved).length, 2);
+assert.equal(r.blocked, 1);
+
+// Rename a folder, including folders inside it
+const renamed = renameFolder(start, 'Photos', 'Family Photos');
+assert.equal(renamed[2].targetFolder, 'Family Photos/2024/03 - March');
+assert.equal(renameFolder(start, 'Bills', '   '), start);
+assert.equal(renameFolder(start, 'Bill', 'Nope')[0].targetFolder, 'Bills');
+
+// Board: left-out files hidden, empty new folder shown, Review folders last
+const board = boardFolders(moveFiles(start, ['b'], LEFT_OUT).ops, ['New Folder']);
+assert.deepEqual(board.map((f) => f.folder), ['Bills', 'New Folder', 'Photos/2024/03 - March', 'Review Duplicates']);
+assert.equal(board[0].files.length, 1);
+
+console.log('folder board tests passed');

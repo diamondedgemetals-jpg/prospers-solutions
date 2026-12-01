@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
-    "test": "tsx tests/safety.test.mts && tsx tests/offline.test.mts && tsx tests/photos.test.mts",
+    "test": "tsx tests/safety.test.mts && tsx tests/offline.test.mts && tsx tests/photos.test.mts && tsx tests/folderBoard.test.mts",
     "build:android": "VITE_API_BASE=${PROSPERS_SERVER:-https://prospers-solutions.onrender.com} vite build && cap sync android"
   },
   "dependencies": {

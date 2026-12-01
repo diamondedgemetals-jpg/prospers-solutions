@@ -1,3 +1,18 @@
+# Drag-and-click folders (Nov 30, 2026)
+
+- **New Folders view (opens first on the review screen):** every new folder shows as a box with its files inside.
+  - **Computer:** drag any file into any folder.
+  - **Phone:** tap one or more files (they turn blue), then tap the folder. A blue bar says "2 files picked · Now tap a folder".
+  - **Make a New Folder:** type a name and tap Add, or just drop files on it.
+  - **Rename a folder:** tap the pencil next to its name.
+  - **Left Out box:** drop a file there (or tap its ✕) to skip it. Tap ＋ to put it back. Nothing is deleted.
+- Whatever you arrange is exactly what gets saved: the Download, "Organize Inside My Folder" and the Undo files all follow your moves.
+- The old table is still there under **List**, for editing file names.
+- Photo runs keep the 500-at-a-time limit when putting files back.
+- **Tested:** new tests for moving, renaming and the Left Out box. In a real browser: dragged a file, tapped one into a new folder, renamed it, left one out, and the downloaded ZIP matched exactly.
+
+---
+
 # Photo batches, original names, one-tap saving, bold text (Nov 30, 2026) · App 1.4
 
 - **Original name kept:** photos and videos keep their camera name inside the new name, so nothing is lost: `IMG_4021.jpg` becomes `2024-03-12 14.32 Photo (IMG_4021).jpg`. Works in Sort My Photos, offline sorting and AI sorting. Very long original names are clipped to 40 letters. Names that already contain the original (like `2024-03-12 - Beach Party.jpg`) are left alone.

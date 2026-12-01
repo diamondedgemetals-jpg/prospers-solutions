@@ -16,6 +16,7 @@ import {
 } from "../lib/offlinePlanner";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import JSZip from "jszip";
+import { FolderBoard } from "./FolderBoard";
 import {
   ArrowRight,
   Check,
@@ -294,6 +295,8 @@ export function FileOrganizerWorkspace() {
   // Step 2 Organization Blueprint & Execution state
   const [planSummary, setPlanSummary] = useState<string>("");
   const [operations, setOperations] = useState<FileOrganizationOperation[]>([]);
+  // Review screen: drag-and-click folders (default) or the detailed list
+  const [reviewView, setReviewView] = useState<"folders" | "list">("folders");
   const [selectedFolderFilter, setSelectedFolderFilter] =
     useState<string>("ALL");
   const [removeOriginalsOnApply, setRemoveOriginalsOnApply] =
@@ -2067,6 +2070,36 @@ export function FileOrganizerWorkspace() {
               );
             })()}
 
+            {/* Folders (drag and click) or List */}
+            <div className="inline-flex p-1 bg-slate-100 rounded-xl" role="tablist" aria-label="How to show your files">
+              {([
+                ["folders", "Folders"],
+                ["list", "List"],
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={reviewView === key}
+                  onClick={() => setReviewView(key)}
+                  className={`px-4 py-2 text-sm font-bold rounded-lg cursor-pointer transition-colors ${
+                    reviewView === key ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {reviewView === "folders" ? (
+              <FolderBoard
+                operations={operations}
+                setOperations={setOperations}
+                maxApproved={photoRun ? PHOTO_BATCH : Infinity}
+                onMessage={setErrorMessage}
+              />
+            ) : (
+            <>
             {/* Category Folder Filter Bar */}
             <div className="flex flex-wrap items-center gap-1.5">
               <button
@@ -2190,6 +2223,8 @@ export function FileOrganizerWorkspace() {
                 </tbody>
               </table>
             </div>
+            </>
+            )}
 
             <div className="flex items-center justify-between pt-2">
               {photoRun ? (
