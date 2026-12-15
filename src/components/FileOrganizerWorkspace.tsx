@@ -12,6 +12,17 @@ import {
 import { findProjectRoots, projectFolder, projectFor } from "../lib/projects";
 import { keepOriginalPhotoName, photoPlan } from "../lib/photoPlanner";
 import { apiFetch, readJson } from "../lib/api";
+import { canUsePhoneFolders, phoneFolders, type PhoneFolder } from "../lib/phoneFolders";
+import {
+  UNDO_LOG_PATH,
+  addRun,
+  movedCount,
+  moveAll,
+  parseLog,
+  undoRuns,
+  type MoveLog,
+  type MoveRun,
+} from "../lib/moveInPlace";
 import {
   choicesFromAnswers,
   isCryptic,
@@ -84,7 +95,10 @@ interface DirectoryPickerWindow extends Window {
 
 interface LocalFileRecord {
   meta: ScannedFileMeta;
-  file: File;
+  /** The file itself (browsers). Missing for files in a phone folder: those are read through the app. */
+  file?: File;
+  /** Android app: the file lives in this picked phone folder, at pathInRoot */
+  phone?: { tree: string; modified: number };
   /** Path inside the folder the user picked (no top folder name) */
   pathInRoot: string;
   parentHandle?: FileSystemDirectoryHandle;
@@ -197,6 +211,40 @@ async function fingerprintFile(file: File): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+// One way to read any file, wherever it lives (browser file or phone folder)
+async function fileOf(r: LocalFileRecord): Promise<File> {
+  if (r.file) return r.file;
+  return phoneFolders.file(r.phone!.tree, r.pathInRoot, r.meta.name, r.phone!.modified);
+}
+
+function hashOf(r: LocalFileRecord): Promise<string | null> {
+  if (r.file) return fingerprintFile(r.file);
+  if (r.meta.sizeBytes > MAX_HASH_BYTES) return Promise.resolve(null);
+  return phoneFolders.hash(r.phone!.tree, r.pathInRoot);
+}
+
+async function cameraDateOf(r: LocalFileRecord): Promise<string | null> {
+  if (r.file) return readCameraDate(r.file, r.meta.extension);
+  if (!PHOTO_EXTS.has(r.meta.extension)) return null;
+  return phoneFolders.cameraDate(r.phone!.tree, r.pathInRoot);
+}
+
+/** Look-alike fingerprint. Phone folders use the phone's own small preview (also works for iPhone HEIC). */
+async function pictureFingerprintOf(r: LocalFileRecord) {
+  if (r.file) return fingerprintPicture(r.file, r.meta.extension);
+  if (!PHOTO_EXTS.has(r.meta.extension)) return null;
+  const small = await phoneFolders.picture(r.phone!.tree, r.pathInRoot, 96);
+  return small ? fingerprintPicture(small, "jpg") : null;
+}
+
+/** Small JPEG preview (base64) for AI name ideas */
+async function previewOf(r: LocalFileRecord): Promise<string | null> {
+  const ext = r.meta.extension.toLowerCase();
+  if (r.file) return makePreview(r.file, ext);
+  if (!PHOTO_EXTS.has(ext)) return null;
+  return phoneFolders.thumbnail(r.phone!.tree, r.pathInRoot, 384);
 }
 
 async function fileExists(
@@ -411,6 +459,15 @@ export function FileOrganizerWorkspace() {
   // Big photo picks are worked through PHOTO_BATCH at a time: the rest wait here
   const photoQueueRef = useRef<LocalFileRecord[]>([]);
   const [photoBatch, setPhotoBatch] = useState<{ part: number; parts: number; total: number } | null>(null);
+  // Android app: a real phone folder the user picked, sorted right where it is
+  const [phoneFolder, setPhoneFolder] = useState<PhoneFolder | null>(null);
+  // Every move made in that folder (also saved inside it, so Undo works after closing the app)
+  const [phoneLog, setPhoneLog] = useState<MoveLog | null>(null);
+  // The moves from this visit's last "Organize Now" (for the Undo button on the finished screen)
+  const [phoneLastRun, setPhoneLastRun] = useState<MoveRun | null>(null);
+  // Moving real files: one extra "Yes, move them" tap first
+  const [confirmMove, setConfirmMove] = useState<boolean>(false);
+  const [phoneUndoState, setPhoneUndoState] = useState<"idle" | "working">("idle");
 
   useEffect(() => {
     setSavedStyles(loadSavedStyles());
@@ -476,6 +533,10 @@ export function FileOrganizerWorkspace() {
     setStage("select");
     setRecords([]);
     setRootDirHandle(null);
+    setPhoneFolder(null);
+    setPhoneLog(null);
+    setPhoneLastRun(null);
+    setConfirmMove(false);
     setFolderLabel("");
     setErrorMessage("");
     setScanLimitNote("");
@@ -554,7 +615,7 @@ export function FileOrganizerWorkspace() {
         lastModified: r.meta.lastModified,
         pathInRoot: r.pathInRoot,
       })),
-      (id) => fingerprintFile(byId.get(id)!.file),
+      (id) => hashOf(byId.get(id)!),
       (done, total) =>
         setScanProgress(`Checking for exact copies... ${done} of ${total}`),
     );
@@ -569,7 +630,7 @@ export function FileOrganizerWorkspace() {
     );
     for (let i = 0; i < media.length; i++) {
       const r = media[i];
-      const camera = await readCameraDate(r.file, r.meta.extension);
+      const camera = await cameraDateOf(r);
       const best = bestDate(r.meta.name, r.meta.lastModified, camera);
       r.meta.takenDate = best.taken;
       r.meta.dateSource = best.source;
@@ -598,7 +659,7 @@ export function FileOrganizerWorkspace() {
       const r = pictures[i];
       if (i % 10 === 0)
         setScanProgress(`Comparing photos for look-alikes... ${i + 1} of ${pictures.length}`);
-      const fingerprint = await fingerprintPicture(r.file, r.meta.extension);
+      const fingerprint = await pictureFingerprintOf(r);
       if (fingerprint) {
         candidates.push({
           id: r.meta.id,
@@ -682,6 +743,9 @@ export function FileOrganizerWorkspace() {
     // Computers with Chrome/Edge: pick a whole folder (also allows organizing in place)
     if (typeof win.showDirectoryPicker === "function" && !isPhoneApp()) {
       void handlePickDeviceFolder();
+    } else if (canUsePhoneFolders()) {
+      // Android app: pick the Camera (or any photo) folder and sort it right there
+      void handlePickPhoneFolder();
     } else {
       // Phones and other browsers: the photo picker
       photosInputRef.current?.click();
@@ -764,6 +828,82 @@ export function FileOrganizerWorkspace() {
     setRootDirHandle(null);
     setFolderLabel(inferredFolder);
     await finishScan(nextRecords, all.length > cap);
+  };
+
+  // Android app: pick a real folder (Camera, Pictures, Documents...) so it can be sorted right where it is
+  const handlePickPhoneFolder = async () => {
+    setErrorMessage("");
+    let picked: PhoneFolder | null = null;
+    try {
+      picked = await phoneFolders.pick(photoModeRef.current ? "DCIM/Camera" : "Documents");
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "We couldn't open that folder.");
+    }
+    if (!picked) {
+      photoModeRef.current = false;
+      return;
+    }
+    if (!picked.canWrite) {
+      photoModeRef.current = false;
+      setErrorMessage(
+        `Android won't let apps change "${picked.name}". Pick a folder like Camera, Pictures, Documents or one inside Download.`,
+      );
+      return;
+    }
+    await scanPhoneFolder(picked);
+  };
+
+  const scanPhoneFolder = async (picked: PhoneFolder) => {
+    setScanProgress("Reading your folder...");
+    try {
+      const listing = await phoneFolders.list(picked.tree, fileCap(photoModeRef.current));
+      const visible = listing.files.filter((f) => !isSkippedPath(f.path));
+      const scanned: LocalFileRecord[] = [];
+      let snippets = 0;
+      for (const f of visible) {
+        const ext = getFileExtension(f.name);
+        let snippet: string | undefined;
+        if (snippets < MAX_SNIPPETS && TEXT_PREVIEW_EXTENSIONS.has(ext) && f.size <= 256 * 1024) {
+          const text = await phoneFolders.readText(picked.tree, f.path, 200);
+          snippet = text?.replace(/\s+/g, " ").trim().slice(0, 120) || undefined;
+          if (snippet) snippets++;
+        }
+        scanned.push({
+          pathInRoot: f.path,
+          phone: { tree: picked.tree, modified: f.modified },
+          meta: {
+            id: `file_${scanned.length + 1}`,
+            name: f.name,
+            relativePath: f.path,
+            extension: ext,
+            sizeBytes: f.size,
+            lastModified: toLocalStamp(new Date(f.modified || Date.now())),
+            previewSnippet: snippet,
+          },
+        });
+      }
+      // Anything Prospers moved here before? Then "Put them all back" is offered.
+      setPhoneLog(parseLog(await phoneFolders.readText(picked.tree, UNDO_LOG_PATH, 8 * 1024 * 1024)));
+      if (scanned.length === 0) {
+        setScanProgress("");
+        setErrorMessage("That folder did not contain any visible files to organize.");
+        photoModeRef.current = false;
+        return;
+      }
+      setRootDirHandle(null);
+      setPhoneFolder(picked);
+      setFolderLabel(picked.name);
+      await finishScan(scanned, listing.hitLimit);
+      if (listing.tooDeep > 0) {
+        setScanLimitNote((prev) =>
+          `${prev ? prev + " " : ""}${listing.tooDeep} ${listing.tooDeep === 1 ? "folder was" : "folders were"} buried more than ${MAX_DEPTH} folders deep, so ${listing.tooDeep === 1 ? "it was" : "they were"} left exactly as ${listing.tooDeep === 1 ? "it is" : "they are"}.`,
+        );
+      }
+    } catch (err) {
+      setScanProgress("");
+      photoModeRef.current = false;
+      setErrorMessage(err instanceof Error ? err.message : "We couldn't read that folder.");
+    }
   };
 
   // Scan recursively via File System Access API (enables direct in-place folder & file changes!)
@@ -1005,7 +1145,7 @@ export function FileOrganizerWorkspace() {
               if (!isCryptic(m.name)) continue;
               const rec = byIdRec.get(m.id);
               if (!rec) continue;
-              const preview = await makePreview(rec.file, m.extension.toLowerCase());
+              const preview = await previewOf(rec);
               if (!preview || preview.length > 300_000) continue;
               m.preview = preview;
               budget -= preview.length;
@@ -1200,7 +1340,7 @@ export function FileOrganizerWorkspace() {
           const writtenName = await writeWithoutOverwrite(
             targetDir,
             op.newFileName,
-            rec.file,
+            await fileOf(rec),
           );
           let moved = false;
           if (mayRemove && removeOriginalsOnApply && rec.parentHandle) {
@@ -1393,7 +1533,7 @@ export function FileOrganizerWorkspace() {
         let saved = 0;
         try {
           for (const op of ops) {
-            await writeToPhone(`${baseName}/${op.targetFolder}/${op.newFileName}`, byId.get(op.fileId)!.file);
+            await writeToPhone(`${baseName}/${op.targetFolder}/${op.newFileName}`, await fileOf(byId.get(op.fileId)!));
             saved++;
             if (saved % 10 === 0) setApplyProgressCount(saved);
           }
@@ -1422,13 +1562,13 @@ export function FileOrganizerWorkspace() {
       }
 
       const limit = isSmallDevice() ? 400 * 1024 * 1024 : 1536 * 1024 * 1024;
-      const parts = splitBySize(ops, (op) => byId.get(op.fileId)?.file.size ?? 0, limit);
+      const parts = splitBySize(ops, (op) => byId.get(op.fileId)?.meta.sizeBytes ?? 0, limit);
       const zipNames: string[] = [];
       for (let i = 0; i < parts.length; i++) {
         const zip = new JSZip();
         // Photos and videos are already squeezed: storing them as-is is much faster
         for (const op of parts[i]) {
-          zip.file(`${op.targetFolder}/${op.newFileName}`, byId.get(op.fileId)!.file, {
+          zip.file(`${op.targetFolder}/${op.newFileName}`, await fileOf(byId.get(op.fileId)!), {
             compression: "STORE",
           });
         }
@@ -1492,7 +1632,7 @@ export function FileOrganizerWorkspace() {
       const files: Array<ScannedFileMeta & { preview?: string }> = [];
       for (const op of chunk) {
         const rec = byIdRec.get(op.fileId)!;
-        const preview = await makePreview(rec.file, rec.meta.extension.toLowerCase());
+        const preview = await previewOf(rec);
         if (preview && preview.length <= 300_000) files.push({ ...rec.meta, preview });
       }
       if (files.length === 0) continue;
@@ -1553,6 +1693,11 @@ export function FileOrganizerWorkspace() {
   // If the browser blocks writing to the folder, fall back to the download so it still works.
   const saveEverything = async () => {
     setShowMoreSave(false);
+    // 0) Android app with a picked folder: sort it right where it is (after one "Yes, move them" tap)
+    if (phoneFolder) {
+      setConfirmMove(true);
+      return;
+    }
     // 1) Picked a folder: save right inside it
     if (rootDirHandle && !photoRun) {
       const ok = await handleApplyDirectlyToDisk(rootDirHandle, folderLabel);
@@ -1589,6 +1734,140 @@ export function FileOrganizerWorkspace() {
     }
     // 3) Everything else (phones, Safari, Firefox): one-tap download / phone save
     await handleDownloadOrganizedZip();
+  };
+
+  /** Save the undo list inside the phone folder. Returns false if the phone refused. */
+  const savePhoneLog = async (folder: PhoneFolder, log: MoveLog | null): Promise<boolean> => {
+    try {
+      await phoneFolders.writeText(folder.tree, UNDO_LOG_PATH, JSON.stringify(log ?? { version: 1, runs: [] }));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  // Android app: move each file into its folder RIGHT INSIDE the picked folder. No copies, no extra space.
+  // Nothing is replaced (a taken name gets "(2)") and every move is listed for Undo.
+  const handleOrganizeOnPhone = async () => {
+    const folder = phoneFolder;
+    if (!folder) return;
+    const { ops, byId } = finalApprovedOps();
+    if (ops.length === 0) return;
+    setConfirmMove(false);
+    setErrorMessage("");
+    setApplyProgressCount(0);
+    setStage("applying");
+
+    const result = await moveAll(
+      ops.map((op) => ({
+        fileId: op.fileId,
+        from: byId.get(op.fileId)!.pathInRoot,
+        toFolder: op.targetFolder,
+        toName: op.newFileName,
+      })),
+      phoneFolders.driver(folder.tree),
+      (n) => setApplyProgressCount(n),
+    );
+    // Files now live at their new spots (matters for "Sort Next", a second save, and Undo)
+    for (const d of result.done) {
+      const rec = byId.get(d.fileId);
+      if (rec) rec.pathInRoot = d.to;
+    }
+    if (result.done.length === 0 && result.unchanged === 0) {
+      setErrorMessage(
+        `Nothing could be moved. ${result.failed[0]?.reason ?? ""} Your files were not changed.`.trim(),
+      );
+      setStage("review");
+      return;
+    }
+
+    const run: MoveRun = { at: new Date().toISOString(), moves: result.done, newFolders: result.newFolders };
+    const log = result.done.length > 0 ? addRun(phoneLog, run) : phoneLog;
+    const logSaved = result.done.length > 0 ? await savePhoneLog(folder, log) : true;
+    setPhoneLog(log);
+    setPhoneLastRun(result.done.length > 0 ? run : null);
+    setUndoState("idle");
+    setAppliedEntries([]);
+    setAppliedRunFolder("");
+
+    const word = photoRun ? "photos" : "files";
+    const madeFolders = new Set(ops.map((o) => o.targetFolder)).size;
+    const leftAfter = photoQueueRef.current.length;
+    setAppliedSummaryMessage(
+      `Moved ${result.done.length.toLocaleString()} ${word} into ${madeFolders} ${madeFolders === 1 ? "folder" : "folders"} inside "${folder.name}". Nothing was copied, replaced or deleted.` +
+        (result.unchanged > 0 ? ` ${result.unchanged} were already in the right place.` : "") +
+        (result.failed.length > 0
+          ? ` ${result.failed.length} couldn't be moved and were left exactly where they were.`
+          : "") +
+        (logSaved ? " You can undo this anytime, even after closing the app." : " Undo works until you close the app.") +
+        (leftAfter > 0 ? ` ${leftAfter.toLocaleString()} more photos are waiting: tap "Sort Next" below.` : ""),
+    );
+    setWhereSteps([
+      photoRun ? "Open your Gallery (or your phone's Files app)." : "Open your phone's Files app.",
+      `Go to the "${folder.name}" folder.`,
+      photoRun
+        ? "Your photos are in their year and month folders."
+        : "Your files are in their new folders.",
+      ...(photoRun
+        ? ["Using Google Photos backup? Check that the new folders are set to back up (Google Photos › Collections › On this device)."]
+        : []),
+    ]);
+    setStage("done");
+  };
+
+  /** Put files back. `runs` = which saves to undo (newest is undone first). */
+  const undoPhoneRuns = async (folder: PhoneFolder, runs: MoveRun[]) => {
+    const result = await undoRuns(runs, phoneFolders.driver(folder.tree), (n) => setApplyProgressCount(n));
+    if (result.foldersToTidy.length > 0) await phoneFolders.removeEmptyFolders(folder.tree, result.foldersToTidy);
+    const remaining = (phoneLog?.runs ?? []).filter((r) => !runs.includes(r));
+    const log: MoveLog | null = remaining.length > 0 ? { version: 1, runs: remaining } : null;
+    await savePhoneLog(folder, log);
+    setPhoneLog(log);
+    return result;
+  };
+
+  // Undo the save that was just made (finished screen)
+  const handleUndoPhone = async () => {
+    if (!phoneFolder || !phoneLastRun) return;
+    setUndoState("working");
+    setErrorMessage("");
+    const result = await undoPhoneRuns(phoneFolder, [phoneLastRun]);
+    const byId = new Map(records.map((r) => [r.meta.id, r]));
+    for (const [fileId, path] of result.restored) {
+      const rec = byId.get(fileId);
+      if (rec) rec.pathInRoot = path;
+    }
+    setPhoneLastRun(null);
+    setUndoState("done");
+    setAppliedSummaryMessage(
+      result.failed === 0
+        ? `Undone. ${(result.back + result.backRenamed).toLocaleString()} files are back where they were.` +
+            (result.backRenamed > 0
+              ? ` ${result.backRenamed} got "(2)" added, because something new now has their old name.`
+              : "")
+        : `Mostly undone. ${result.failed} files were moved or deleted since, so they were left where they are now. Nothing was deleted.`,
+    );
+  };
+
+  // Put back EVERYTHING Prospers ever moved in this folder (also works after the app was closed)
+  const handleUndoAllPhone = async () => {
+    const folder = phoneFolder;
+    if (!folder || !phoneLog) return;
+    setPhoneUndoState("working");
+    setErrorMessage("");
+    setApplyProgressCount(0);
+    setStage("applying");
+    const result = await undoPhoneRuns(folder, phoneLog.runs);
+    setPhoneUndoState("idle");
+    // The file list on screen is now out of date: start fresh
+    resetOrganizer();
+    setUndoState("done");
+    setAppliedSummaryMessage(
+      `Put back ${(result.back + result.backRenamed).toLocaleString()} files in "${folder.name}" where they were before Prospers sorted them.` +
+        (result.backRenamed > 0 ? ` ${result.backRenamed} got "(2)" added, because something new now has their old name.` : "") +
+        (result.failed > 0 ? ` ${result.failed} were moved or deleted since, so they were left where they are.` : ""),
+    );
+    setStage("done");
   };
 
   // Organize in place with a double-click script (any browser), plus a matching undo script
@@ -1707,6 +1986,26 @@ export function FileOrganizerWorkspace() {
         </div>
       )}
 
+      {/* Android app: this folder was sorted before. One tap puts every file back. */}
+      {phoneFolder &&
+        phoneLog &&
+        !phoneLastRun &&
+        (stage === "select" || stage === "questions" || stage === "review") && (
+          <div className="max-w-xl mx-auto p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between gap-3 text-sm text-amber-900">
+            <span className="tabular-nums">
+              Prospers sorted {movedCount(phoneLog).toLocaleString()} files in "{folderLabel}" before.
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleUndoAllPhone()}
+              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-white border border-amber-300 rounded-lg hover:bg-amber-100 cursor-pointer"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+              <span>Put Them All Back</span>
+            </button>
+          </div>
+        )}
+
       {/* STAGE 1: SELECT DEVICE FOLDER / FILES & ENTER COMMAND */}
       {stage === "select" && (
         <div className="max-w-xl mx-auto space-y-4">
@@ -1755,6 +2054,20 @@ export function FileOrganizerWorkspace() {
               className="bg-white border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-2xl p-6 text-center space-y-3 transition-colors"
             >
               <div className="flex flex-wrap items-center justify-center gap-2">
+                {canUsePhoneFolders() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      photoModeRef.current = false;
+                      void handlePickPhoneFolder();
+                    }}
+                    disabled={!!scanProgress}
+                    className="inline-flex items-center gap-2 px-6 py-3 text-sm font-bold text-white bg-blue-600 rounded-xl hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
+                  >
+                    <FolderInput className="w-4 h-4" />
+                    <span>Pick a Folder</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -1762,7 +2075,11 @@ export function FileOrganizerWorkspace() {
                     filesInputRef.current?.click();
                   }}
                   disabled={!!scanProgress}
-                  className="inline-flex items-center gap-2 px-6 py-3 text-sm font-bold text-white bg-blue-600 rounded-xl hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
+                  className={
+                    canUsePhoneFolders()
+                      ? "inline-flex items-center gap-2 px-4 py-3 text-sm font-bold text-slate-800 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+                      : "inline-flex items-center gap-2 px-6 py-3 text-sm font-bold text-white bg-blue-600 rounded-xl hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
+                  }
                 >
                   <Upload className="w-4 h-4" />
                   <span>Upload Files</span>
@@ -1789,7 +2106,11 @@ export function FileOrganizerWorkspace() {
                 </p>
               ) : (
                 <p className="text-xs text-slate-500">
-                  {isSmallDevice() ? "Pick the files you want to tidy up." : "Or drag files or a folder here."}
+                  {canUsePhoneFolders()
+                    ? "Pick a folder to sort it right on your phone."
+                    : isSmallDevice()
+                      ? "Pick the files you want to tidy up."
+                      : "Or drag files or a folder here."}
                 </p>
               )}
               <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
@@ -2149,7 +2470,7 @@ export function FileOrganizerWorkspace() {
                   ? `Photos ${((photoBatch.part - 1) * PHOTO_BATCH + 1).toLocaleString()}–${Math.min(photoBatch.part * PHOTO_BATCH, photoBatch.total).toLocaleString()} of ${photoBatch.total.toLocaleString()} · `
                   : ""}
                 {approvedCount} {approvedCount === 1 ? "file" : "files"} in {folderCount}{" "}
-                {folderCount === 1 ? "folder" : "folders"}. Move anything, then tap Save.
+                {folderCount === 1 ? "folder" : "folders"}. Move anything, then tap {phoneFolder ? "Organize Now" : "Save"}.
               </p>
               {planSummary && (
                 <details className="text-xs text-slate-500">
@@ -2462,6 +2783,34 @@ export function FileOrganizerWorkspace() {
             className="fixed inset-x-0 bottom-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 shadow-[0_-6px_24px_rgba(15,23,42,0.08)]"
             style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
           >
+            {confirmMove && phoneFolder && (
+              <div className="max-w-[1200px] mx-auto px-4 sm:px-6 pt-4 pb-3 space-y-3 border-b border-slate-100">
+                <p className="text-sm font-bold text-slate-900 tabular-nums">
+                  Move {approvedCount.toLocaleString()} {approvedCount === 1 ? "file" : "files"} into {folderCount}{" "}
+                  {folderCount === 1 ? "folder" : "folders"} inside "{folderLabel}"?
+                </p>
+                <p className="text-xs text-slate-600">
+                  Nothing is copied, replaced or deleted. You can undo it anytime.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleOrganizeOnPhone()}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-emerald-600 rounded-xl hover:bg-emerald-700 cursor-pointer"
+                  >
+                    <FolderSync className="w-4 h-4" />
+                    <span>Yes, move them</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmMove(false)}
+                    className="px-4 py-2.5 text-sm font-bold text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
             {showMoreSave && (
               <div className="max-w-[1200px] mx-auto px-4 sm:px-6 pt-4 pb-1 space-y-3 border-b border-slate-100">
                 <p className="text-sm font-bold text-slate-900">Other ways to save</p>
@@ -2476,7 +2825,13 @@ export function FileOrganizerWorkspace() {
                     className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-slate-800 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 disabled:opacity-45 cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
-                    <span>{isPhoneApp() ? "Save to my phone" : "Download as one file (ZIP)"}</span>
+                    <span>
+                      {phoneFolder
+                        ? "Save sorted copies instead"
+                        : isPhoneApp()
+                          ? "Save to my phone"
+                          : "Download as one file (ZIP)"}
+                    </span>
                   </button>
                   {rootDirHandle && !photoRun && (
                     <button
@@ -2534,6 +2889,10 @@ export function FileOrganizerWorkspace() {
                         : `${approvedCount.toLocaleString()} ${photoRun ? (approvedCount === 1 ? "photo" : "photos") : approvedCount === 1 ? "file" : "files"} · ${folderCount} ${folderCount === 1 ? "folder" : "folders"}`}
                     </p>
                     <p className="text-xs text-slate-500 truncate">
+                      {phoneFolder ? (
+                        `Moves them into folders inside "${folderLabel}" · undo anytime`
+                      ) : (
+                        <>
                       {rootDirHandle && !photoRun
                         ? `Saves into a new folder in "${folderLabel}"`
                         : photoRun && photoSaveRef.current
@@ -2544,6 +2903,8 @@ export function FileOrganizerWorkspace() {
                               ? `Saves to Documents › ${PHONE_SAVE_FOLDER}`
                               : "Downloads to this device"}
                       {" · originals stay safe"}
+                        </>
+                      )}
                     </p>
                   </>
                 )}
@@ -2552,7 +2913,7 @@ export function FileOrganizerWorkspace() {
                 <button
                   type="button"
                   onClick={() => void saveEverything()}
-                  disabled={approvedCount === 0 || isBuildingZip}
+                  disabled={approvedCount === 0 || isBuildingZip || confirmMove}
                   className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-emerald-600 rounded-xl hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-45 transition-colors cursor-pointer"
                 >
                   {isBuildingZip ? (
@@ -2565,9 +2926,11 @@ export function FileOrganizerWorkspace() {
                       ? applyProgressCount > 0
                         ? `Saving... ${applyProgressCount} of ${approvedCount}`
                         : "Saving..."
-                      : photoRun
-                        ? `Save ${approvedCount.toLocaleString()} ${approvedCount === 1 ? "Photo" : "Photos"}`
-                        : "Save"}
+                      : phoneFolder
+                        ? "Organize Now"
+                        : photoRun
+                          ? `Save ${approvedCount.toLocaleString()} ${approvedCount === 1 ? "Photo" : "Photos"}`
+                          : "Save"}
                   </span>
                 </button>
                 <button
@@ -2589,11 +2952,14 @@ export function FileOrganizerWorkspace() {
         <section className="max-w-2xl mx-auto bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-4">
           <Loader2 className="w-7 h-7 text-emerald-600 animate-spin mx-auto" />
           <h2 className="text-xl font-bold text-slate-900">
-            Organizing Your Device Folders...
+            {phoneUndoState === "working" ? "Putting your files back..." : "Organizing Your Device Folders..."}
           </h2>
           <p className="text-sm text-slate-600 tabular-nums">
-            Processed {applyProgressCount} of {approvedCount} files
+            {phoneUndoState === "working"
+              ? `${applyProgressCount.toLocaleString()} of ${movedCount(phoneLog).toLocaleString()} files`
+              : `Processed ${applyProgressCount} of ${approvedCount} files`}
           </p>
+          {phoneFolder && <p className="text-xs text-slate-500">Keep the app open until this finishes.</p>}
         </section>
       )}
 
@@ -2605,7 +2971,7 @@ export function FileOrganizerWorkspace() {
           </div>
           <div className="space-y-2">
             <h2 className="text-2xl font-bold text-slate-900">
-              Saved!
+              {undoState === "done" ? "Undo finished" : phoneLastRun || phoneFolder ? "Organized!" : "Saved!"}
             </h2>
             <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
               {appliedSummaryMessage}
@@ -2640,10 +3006,10 @@ export function FileOrganizerWorkspace() {
             </button>
           )}
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-            {appliedRunFolder && undoState !== "done" && (
+            {(appliedRunFolder || phoneLastRun) && undoState !== "done" && (
               <button
                 type="button"
-                onClick={handleUndoApply}
+                onClick={() => void (phoneLastRun ? handleUndoPhone() : handleUndoApply())}
                 disabled={undoState === "working"}
                 className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-red-700 bg-white border border-red-300 rounded-xl hover:bg-red-50 disabled:opacity-45 cursor-pointer"
               >
@@ -2657,13 +3023,15 @@ export function FileOrganizerWorkspace() {
                 </span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setStage("review")}
-              className="px-4 py-2.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer"
-            >
-              Back to File List
-            </button>
+            {operations.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setStage("review")}
+                className="px-4 py-2.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer"
+              >
+                Back to File List
+              </button>
+            )}
             <button
               type="button"
               onClick={resetOrganizer}

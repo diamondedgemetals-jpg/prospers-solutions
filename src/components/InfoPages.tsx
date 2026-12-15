@@ -55,12 +55,14 @@ export function HelpPage({ go }: { go: Go }) {
         <Q q="Will anything be deleted?">
           <p>No. Prospers copies your files into a new folder and never deletes anything. Your originals stay where they were.</p>
           <p>On a computer you can choose "also remove the old copies" under More. Each copy is checked first, and Undo puts everything back.</p>
+          <p><strong>Android app:</strong> Pick a Folder sorts that folder right where it is. Files are moved, not copied, so no extra space is used. Nothing is replaced or deleted.</p>
         </Q>
         <Q q="What happens to copies of the same file?">
           <p>Exact copies go into a folder called "Review Duplicates", and photos that look alike go into "Review Similar". You decide what to delete.</p>
         </Q>
         <Q q="Can I undo?">
           <p>Yes. After saving into a folder, tap Undo Everything. It takes out what was saved and puts any moved files back.</p>
+          <p>Android app: closed the app already? Pick the same folder again and tap Put Them All Back.</p>
         </Q>
         <Q q="Will my files be renamed?">
           <p>Only if you choose. Prospers shows name ideas next to unclear names, like "Photo 2026-11-30". Tap Use on the ones you like, or Use all name ideas.</p>
@@ -75,7 +77,8 @@ export function HelpPage({ go }: { go: Go }) {
         </Q>
         <Q q="Where do my saved files go?">
           <p><strong>Computer (Chrome or Edge):</strong> a new folder inside the folder you picked, or in a folder you choose.</p>
-          <p><strong>Phone app:</strong> Files app › Documents › Prospers.</p>
+          <p><strong>Android app, Pick a Folder:</strong> right inside the folder you picked, in their new folders. Your Gallery shows them too.</p>
+          <p><strong>Android app, Upload Files:</strong> Files app › Documents › Prospers.</p>
           <p><strong>Other browsers and phones:</strong> one download in your Downloads. Open it to see your folders.</p>
         </Q>
         <Q q="Why was a folder left out?">
