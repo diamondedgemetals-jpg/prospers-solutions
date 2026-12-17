@@ -1,0 +1,83 @@
+# Builds the Android app bundle (.aab) that Google Play needs.
+#
+# Run it by hand: GitHub > Actions > "Android release build" > Run workflow (works from a phone;
+# the Run button shows once this file is on main). It also runs on each push to play-release.
+# The .aab appears under the run's "Artifacts" to download and upload to Play Console.
+#
+# Signing: add these 4 repository secrets (Settings > Secrets and variables > Actions) and the
+# bundle is signed with your upload key. Without them you still get an unsigned bundle, which
+# proves the build works but Play will not accept.
+#   ANDROID_KEYSTORE_BASE64   the upload keystore file, base64-encoded
+#   ANDROID_KEYSTORE_PASSWORD
+#   ANDROID_KEY_ALIAS
+#   ANDROID_KEY_PASSWORD
+name: Android release build
+
+on:
+  workflow_dispatch:
+  # Also builds on every push to the release branch, so each change is checked.
+  push:
+    branches: [play-release]
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install packages
+        run: npm ci
+
+      - name: Type check and tests
+        run: npm run lint && npm test
+
+      - name: Build web app and copy it into the Android project
+        run: npm run build:android
+
+      - name: Set up signing (only if the secrets exist)
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::warning::No signing secrets set. Building an UNSIGNED bundle (Play will not accept it)."
+            exit 0
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > android/upload-key.jks
+          {
+            echo "storeFile=upload-key.jks"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > android/keystore.properties
+
+      - name: Build release bundle
+        working-directory: android
+        run: ./gradlew --no-daemon bundleRelease
+
+      - name: Remove signing files
+        if: always()
+        run: rm -f android/upload-key.jks android/keystore.properties
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prospers-release-aab
+          path: android/app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
+          retention-days: 14

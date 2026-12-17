@@ -16,3 +16,4 @@ Needs Python with `playwright` (plus `python -m playwright install webkit` for t
     python3 tests/e2e/mock_users.py     # or: mock_users.py 1 3 5
     python3 tests/e2e/mobile_audit.py   # every screen on Android (2 sizes) + iPhone Safari: fit, tap size, zoom
     python3 tests/e2e/new_paths.py      # save into a chosen folder, photo parts, folder drops, cancel, undo
+    python3 tests/e2e/phone_folder.py   # Android app: sort a phone folder in place, Undo, Put Them All Back after reopening

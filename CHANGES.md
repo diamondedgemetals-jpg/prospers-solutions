@@ -1,3 +1,22 @@
+# Sort real folders on the phone (Dec 14, 2026) · App 1.7
+
+**Why:** on a phone, Prospers could only save sorted *copies* (or a text list). Paul wanted the app to actually organize the folders and photos on the phone.
+
+- **Android app: Pick a Folder.** Android's own folder picker opens (Camera, Pictures, Documents, WhatsApp, a folder inside Download...). Prospers then sorts that folder **right where it is**: files are moved into their new folders. No copies, no extra space, and the Gallery and Files app show the new folders.
+- **Sort My Photos in the app** opens the folder picker at the Camera folder, so photos are moved into Year › Month folders in place.
+- **Safe by design:**
+  - confirm first ("Move 312 files into 14 folders inside Camera?" › **Yes, move them**)
+  - nothing is replaced: a taken name gets "(2)"; nothing is deleted
+  - hidden files, `.nomedia` markers and the `Android` app folder are never touched
+  - **Undo** on the finished screen; and because the undo list is saved inside the folder (hidden), picking the same folder later offers **Put Them All Back**, even after the app was closed
+  - folders Prospers made are removed on undo only if they end up empty
+- **Under the hood:** new native plugin `PhoneFoldersPlugin.java` (Storage Access Framework: list, SHA-256 for exact copies, camera dates, small previews for look-alikes and AI name ideas, move/rename with a checked copy as backup route). Move/undo logic lives in `src/lib/moveInPlace.ts` with tests.
+- "Save sorted copies instead" is still under **More**. Computers and other phones work as before.
+- **Known limits:** Android blocks apps from the whole-phone top folder, the Download top folder and `Android/data` (pick a folder inside them instead). iPhone and phone browsers still get a download, because they don't let websites move files. Photos moved out of the Camera folder may need Google Photos backup switched on for the new folders.
+- **Tested:** typecheck, all unit tests (new: move/undo with name clashes, re-runs, deleted files, two-run undo), web build, Android Java compile and debug APK build. **Not yet run on a real phone.**
+
+---
+
 # Sleeker, more guided organizer + Help + Terms (Nov 30, 2026)
 
 **Why:** Paul tested 1.5: buttons too big, too much reading, not obvious where to go next.
