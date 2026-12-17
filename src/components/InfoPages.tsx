@@ -99,12 +99,19 @@ export function HelpPage({ go }: { go: Go }) {
         By using Prospers Solutions you agree to the{" "}
         <button type="button" onClick={() => go("terms")} className="underline text-blue-700 cursor-pointer">
           Terms
-        </button>
+        </button>{" "}
+        and the{" "}
+        <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer" className="underline text-blue-700">
+          Privacy Policy
+        </a>
         .
       </p>
     </section>
   );
 }
+
+// Hosted copy, so the link works the same in the website and the Android app (Google Play needs this URL too).
+export const PRIVACY_URL = "https://prospers-solutions.onrender.com/privacy.html";
 
 export const TERMS_DATE = "November 30, 2026";
 
@@ -147,6 +154,13 @@ export function TermsPage({ go }: { go: Go }) {
           Web Research questions are sent so they can be answered.
         </p>
         <p>Private Mode sends nothing at all.</p>
+        <p>
+          Full details:{" "}
+          <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer" className="underline text-blue-700">
+            Privacy Policy
+          </a>
+          .
+        </p>
       </S>
       <S n={4} t="You're in control">
         <p>
