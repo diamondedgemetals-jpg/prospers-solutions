@@ -13,6 +13,20 @@ const CANT_REACH =
 // for the server to START answering. Long answers that are already streaming are not cut off.
 const FIRST_ANSWER_TIMEOUT_MS = 75_000;
 
+/** Silently wake a sleeping server on startup without touching AI rate limits. */
+export function pingServer(): void {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (localStorage.getItem('prospers.privateMode') === '1') return;
+    void fetch(`${API_BASE}/api/health`, {
+      method: 'GET',
+      mode: API_BASE ? 'no-cors' : 'cors',
+    }).catch(() => {});
+  } catch {
+    // ignore startup errors
+  }
+}
+
 export async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FIRST_ANSWER_TIMEOUT_MS);

@@ -83,10 +83,12 @@ export function isCryptic(name: string): boolean {
   // no words at all, so the name says nothing about the photo.
   // (Documents keep number names: "10045.pdf" may well be an invoice number.)
   const ext = name.slice(stemOf(name).length + 1).toLowerCase();
-  return MEDIA_EXTS.has(ext) && !/[a-z]/i.test(stem);
+  return MEDIA_EXTS.has(ext) && !/\p{L}/u.test(stem);
 }
 
 // ---------- The 5 questions ----------
+
+export type OfflineLang = 'en' | 'fr' | 'es' | 'hi';
 
 export const OFFLINE_QUESTIONS: ClarifyingQuestion[] = [
   {
@@ -121,12 +123,157 @@ export const OFFLINE_QUESTIONS: ClarifyingQuestion[] = [
   },
 ];
 
+const LOCALIZED_QUESTIONS: Record<Exclude<OfflineLang, 'en'>, ClarifyingQuestion[]> = {
+  fr: [
+    {
+      id: 'q1',
+      question: 'Comment voulez-vous regrouper vos fichiers ?',
+      whyItMatters: 'Cela détermine les dossiers principaux.',
+      suggestedOptions: ['Par type (Documents, Photos, Vidéos...)', 'Par année', 'Par type, puis par année', 'Par type, puis par année et mois'],
+    },
+    {
+      id: 'q2',
+      question: 'Voulez-vous des idées de noms pour les noms confus ?',
+      whyItMatters: 'Vos fichiers gardent leurs noms d’origine sauf si vous choisissez une idée.',
+      suggestedOptions: ['Oui, montrer des idées de noms', 'Non, pas d’idées de noms'],
+    },
+    {
+      id: 'q3',
+      question: 'Mettre la date devant les idées de noms ?',
+      whyItMatters: 'La date devant trie les fichiers par ordre chronologique.',
+      suggestedOptions: ['Sans date', 'Oui, comme « 2024-03-12 - Nom »'],
+    },
+    {
+      id: 'q4',
+      question: 'Que faire des fichiers inchangés depuis plus d’un an ?',
+      whyItMatters: 'Mettre les anciens fichiers à part rend vos dossiers plus clairs.',
+      suggestedOptions: ['Les mettre dans « Old Files »', 'Les laisser avec les autres'],
+    },
+    {
+      id: 'q5',
+      question: 'Où placer les installateurs et fichiers de configuration ?',
+      whyItMatters: 'Les installateurs s’accumulent souvent dans Téléchargements.',
+      suggestedOptions: ['Dans leur dossier « Installers »', 'Comme les autres fichiers'],
+    },
+  ],
+  es: [
+    {
+      id: 'q1',
+      question: '¿Cómo quieres agrupar tus archivos?',
+      whyItMatters: 'Esto decide las carpetas principales que verás.',
+      suggestedOptions: ['Por tipo (Documentos, Fotos, Videos...)', 'Por año', 'Por tipo y luego por año', 'Por tipo, año y mes'],
+    },
+    {
+      id: 'q2',
+      question: '¿Quieres ideas de nombres para archivos confusos?',
+      whyItMatters: 'Tus archivos mantienen su nombre a menos que elijas una idea.',
+      suggestedOptions: ['Sí, mostrar ideas de nombres', 'No, sin ideas de nombres'],
+    },
+    {
+      id: 'q3',
+      question: '¿Poner la fecha al frente en las ideas de nombres?',
+      whyItMatters: 'Las fechas al inicio mantienen los archivos ordenados por tiempo.',
+      suggestedOptions: ['Sin fechas', 'Sí, como "2024-03-12 - Nombre"'],
+    },
+    {
+      id: 'q4',
+      question: '¿Qué hacer con los archivos sin cambios hace más de un año?',
+      whyItMatters: 'Separar archivos antiguos hace más fácil encontrar los actuales.',
+      suggestedOptions: ['Ponerlos en "Old Files"', 'Dejarlos con el resto'],
+    },
+    {
+      id: 'q5',
+      question: '¿Dónde guardar los instaladores?',
+      whyItMatters: 'Los instaladores suelen acumularse en Descargas.',
+      suggestedOptions: ['En su carpeta "Installers"', 'Como los demás archivos'],
+    },
+  ],
+  hi: [
+    {
+      id: 'q1',
+      question: 'आप अपनी फ़ाइलें कैसे समूहित करना चाहते हैं?',
+      whyItMatters: 'इससे आपके मुख्य फ़ोल्डर तय होते हैं।',
+      suggestedOptions: ['प्रकार के अनुसार (दस्तावेज़, फ़ोटो, वीडियो...)', 'साल के अनुसार', 'प्रकार, फिर साल', 'प्रकार, फिर साल और महीना'],
+    },
+    {
+      id: 'q2',
+      question: 'अस्पष्ट फ़ाइल नामों के लिए नाम सुझाव चाहिए?',
+      whyItMatters: 'जब तक आप चुनें नहीं, आपकी फ़ाइलें अपना नाम रखती हैं।',
+      suggestedOptions: ['हाँ, नाम सुझाव दिखाएं', 'नहीं, कोई सुझाव नहीं'],
+    },
+    {
+      id: 'q3',
+      question: 'क्या नाम सुझावों के आगे तारीख लगानी है?',
+      whyItMatters: 'आगे तारीख होने से फ़ाइलें समय के क्रम में दिखती हैं।',
+      suggestedOptions: ['तारीख नहीं', 'हाँ, जैसे "2024-03-12 - नाम"'],
+    },
+    {
+      id: 'q4',
+      question: 'एक साल से अधिक पुरानी फ़ाइलों का क्या करें?',
+      whyItMatters: 'पुरानी फ़ाइलें अलग रखने से रोज़ की फ़ाइलें जल्दी मिलती हैं।',
+      suggestedOptions: ['"Old Files" फ़ोल्डर में रखें', 'बाकी फ़ाइलों के साथ छोड़ दें'],
+    },
+    {
+      id: 'q5',
+      question: 'इंस्टॉलर और सेटअप फ़ाइलें कहाँ रखें?',
+      whyItMatters: 'इंस्टॉलर अक्सर डाउनलोड में जमा हो जाते हैं।',
+      suggestedOptions: ['अलग "Installers" फ़ोल्डर में', 'बाकी फ़ाइलों की तरह रखें'],
+    },
+  ],
+};
+
+const SUBFOLDER_QUESTION: Record<OfflineLang, ClarifyingQuestion> = {
+  en: {
+    id: 'q5',
+    question: 'What should we do with the subfolders already inside?',
+    whyItMatters: 'You can keep your main folders intact or rebuild everything cleanly.',
+    suggestedOptions: [
+      'Re-group everything into clean folders & subfolders',
+      'Keep my existing subfolders and tidy inside each one',
+    ],
+  },
+  fr: {
+    id: 'q5',
+    question: 'Que faire des sous-dossiers déjà présents ?',
+    whyItMatters: 'Gardez vos dossiers principaux ou regroupez tout proprement.',
+    suggestedOptions: [
+      'Tout regrouper dans des dossiers et sous-dossiers propres',
+      'Garder mes sous-dossiers existants et ranger à l’intérieur',
+    ],
+  },
+  es: {
+    id: 'q5',
+    question: '¿Qué hacer con las subcarpetas que ya existen?',
+    whyItMatters: 'Puedes mantener tus carpetas actuales o reagrupar todo.',
+    suggestedOptions: [
+      'Reagrupar todo en carpetas y subcarpetas limpias',
+      'Mantener mis subcarpetas existentes y ordenar dentro',
+    ],
+  },
+  hi: {
+    id: 'q5',
+    question: 'अंदर पहले से मौजूद सबफ़ोल्डर का क्या करें?',
+    whyItMatters: 'आप मुख्य फ़ोल्डर वैसे ही रख सकते हैं या सब कुछ नए सिरे से क्रमबद्ध कर सकते हैं।',
+    suggestedOptions: [
+      'सब कुछ साफ़ फ़ोल्डर और सबफ़ोल्डर में दोबारा समूहित करें',
+      'मेरे मौजूदा सबफ़ोल्डर रखें और हर एक के अंदर साफ करें',
+    ],
+  },
+};
+
+export function getOfflineQuestions(lang: OfflineLang = 'en', hasSubfolders = false): ClarifyingQuestion[] {
+  const base = lang === 'en' ? OFFLINE_QUESTIONS : LOCALIZED_QUESTIONS[lang];
+  if (!hasSubfolders) return base;
+  return [...base.slice(0, 4), SUBFOLDER_QUESTION[lang]];
+}
+
 export interface OfflineChoices {
   groupBy: 'kind' | 'year' | 'kindThenYear' | 'kindYearMonth';
   tidyNames: boolean;
   datePrefix: boolean;
   oldFilesAside: boolean;
   installersAside: boolean;
+  subfolderMode?: 'regroup' | 'inside';
 }
 
 export const DEFAULT_CHOICES: OfflineChoices = {
@@ -135,29 +282,46 @@ export const DEFAULT_CHOICES: OfflineChoices = {
   datePrefix: false,
   oldFilesAside: true,
   installersAside: true,
+  subfolderMode: 'regroup',
 };
 
 const says = (a: string | undefined, re: RegExp) => !!a && re.test(a.toLowerCase());
-const saysNo = (a: string | undefined) => says(a, /^\s*(no|don'?t|do not|keep|leave|never|nope|treat)/);
+const saysNo = (a: string | undefined) =>
+  says(a, /^\s*(no|non|don'?t|do not|keep|leave|never|nope|treat|sin|dejar|garder|laisser|comme|como|नहीं|रखें|छोड़ें|बाकी)/);
+
+const isSubfolderAnswer = (a: string | undefined) =>
+  says(a, /subfolder|re-?group|sous-dossier|regrouper|subcarpeta|reagrupar|सबफ़ोल्डर|समूहित/);
 
 /** Read the 5 answers (in question order). Works with typed answers too, not just the buttons. */
 export function choicesFromAnswers(answers: Array<string | undefined>): OfflineChoices {
   const [a1, a2, a3, a4, a5] = answers;
   let groupBy: OfflineChoices['groupBy'] = 'kind';
-  if (says(a1, /month/)) groupBy = 'kindYearMonth';
-  else if (says(a1, /year|date/)) groupBy = says(a1, /kind|type/) ? 'kindThenYear' : 'year';
+  if (says(a1, /month|mois|mes|महीन/)) groupBy = 'kindYearMonth';
+  else if (says(a1, /year|date|année|año|साल|वर्ष/)) {
+    groupBy = says(a1, /kind|type|tipo|प्रकार/) ? 'kindThenYear' : 'year';
+  }
+  const subAnswer = isSubfolderAnswer(a5);
+  const subfolderMode: OfflineChoices['subfolderMode'] =
+    subAnswer && says(a5, /keep|inside|garder|intérieur|mantener|dentro|रखें|अंदर/)
+      ? 'inside'
+      : 'regroup';
   return {
     groupBy,
     tidyNames: a2 ? !saysNo(a2) : DEFAULT_CHOICES.tidyNames,
     datePrefix: a3 ? !saysNo(a3) : DEFAULT_CHOICES.datePrefix,
     oldFilesAside: a4 ? !saysNo(a4) : DEFAULT_CHOICES.oldFilesAside,
-    installersAside: a5 ? !saysNo(a5) : DEFAULT_CHOICES.installersAside,
+    installersAside: subAnswer ? DEFAULT_CHOICES.installersAside : (a5 ? !saysNo(a5) : DEFAULT_CHOICES.installersAside),
+    subfolderMode,
   };
 }
 
 // ---------- Assessment ----------
 
-export function offlineAssessment(files: ScannedFileMeta[]): FileAssessmentResponse {
+export function offlineAssessment(
+  files: ScannedFileMeta[],
+  lang: OfflineLang = 'en',
+  hasSubfolders = false,
+): FileAssessmentResponse {
   const counts = new Map<string, number>();
   for (const f of files) {
     const k = kindOf(f).folder;
@@ -177,21 +341,32 @@ export function offlineAssessment(files: ScannedFileMeta[]): FileAssessmentRespo
   if (exact) patterns.push(`${n(exact, 'file is an exact copy', 'files are exact copies')} of another file.`);
   if (old) patterns.push(`${n(old, "file hasn't", "files haven't")} been changed in over a year.`);
 
+  const summaryByLang: Record<OfflineLang, string> = {
+    en: `We looked at ${files.length} files and found ${sorted.length} kinds of files. Answer 5 quick questions and we'll sort them for you, right here on your device.`,
+    fr: `Nous avons analysé ${files.length} fichiers (${sorted.length} types). Répondez à 5 questions rapides pour les trier sur cet appareil.`,
+    es: `Revisamos ${files.length} archivos (${sorted.length} tipos). Responde 5 preguntas rápidas para ordenarlos aquí mismo.`,
+    hi: `हमने ${files.length} फ़ाइलें (${sorted.length} प्रकार) देखीं। अपने डिवाइस पर इन्हें व्यवस्थित करने के लिए 5 आसान सवालों के जवाब दें।`,
+  };
+
   return {
-    overviewSummary: `We looked at ${files.length} files and found ${sorted.length} kinds of files. Answer 5 quick questions and we'll sort them for you, right here on your device.`,
+    overviewSummary: summaryByLang[lang],
     detectedPatterns: patterns,
-    proposedCategories: sorted.map(([name, n]) => ({
+    proposedCategories: sorted.map(([name, count]) => ({
       name,
-      description: `${n} ${n === 1 ? 'file' : 'files'}`,
-      estimatedCount: n,
+      description: `${count} ${count === 1 ? 'file' : 'files'}`,
+      estimatedCount: count,
     })),
-    questions: OFFLINE_QUESTIONS,
+    questions: getOfflineQuestions(lang, hasSubfolders),
   };
 }
 
 // ---------- Plan ----------
 
-export function offlinePlan(files: ScannedFileMeta[], choices: OfflineChoices = DEFAULT_CHOICES): FileOrganizationPlanResponse {
+export function offlinePlan(
+  files: ScannedFileMeta[],
+  choices: OfflineChoices = DEFAULT_CHOICES,
+  pathInRootById?: Map<string, string>,
+): FileOrganizationPlanResponse {
   const operations: FileOrganizationPlanResponse['operations'] = [];
   const folders = new Map<string, number>();
 
@@ -201,15 +376,46 @@ export function offlinePlan(files: ScannedFileMeta[], choices: OfflineChoices = 
     const date = (f.takenDate ?? f.lastModified).slice(0, 10);
     const year = /^\d{4}/.test(date) ? date.slice(0, 4) : 'Unknown Year';
 
+    // Existing subfolder inside the picked root (for subfolderMode: 'inside')
+    const rel = pathInRootById?.get(f.id) ?? f.relativePath ?? f.name;
+    const relParts = rel.replace(/\\/g, '/').split('/').filter(Boolean);
+    const existingParent = relParts.length > 1 ? relParts.slice(0, -1).join('/') : '';
+    const existingTop = relParts.length > 1 ? relParts[0] : '';
+
     // Folder
     let folder: string;
     let reason: string;
     if (choices.installersAside && kind.folder === 'Installers') {
-      folder = 'Installers';
+      folder = choices.subfolderMode === 'inside' && existingTop ? `${existingTop}/Installers` : 'Installers';
       reason = 'Setup file, kept in one place';
     } else if (choices.oldFilesAside && f.isOld) {
-      folder = `Old Files/${choices.groupBy === 'year' ? year : kind.folder}`;
+      if (choices.subfolderMode === 'inside' && existingTop) {
+        folder = `${existingTop}/Old Files`;
+      } else {
+        folder = `Old Files/${choices.groupBy === 'year' ? year : kind.folder}`;
+      }
       reason = 'Not changed in over a year';
+    } else if (choices.subfolderMode === 'inside' && existingParent) {
+      const parentLast = existingParent.split('/').pop() ?? '';
+      if (choices.groupBy === 'year') {
+        folder = parentLast === year ? existingParent : `${existingParent}/${year}`;
+        reason = `Kept in subfolder; grouped by ${year}`;
+      } else if (choices.groupBy === 'kindYearMonth') {
+        const month = Number(date.slice(5, 7));
+        folder = month ? `${existingParent}/${year}/${monthFolder(month)}` : `${existingParent}/${year}`;
+        reason = `Kept in subfolder; dated ${month ? readableDate(date) : year}`;
+      } else if (choices.groupBy === 'kindThenYear') {
+        const base = parentLast.toLowerCase() === kind.folder.toLowerCase() ? existingParent : `${existingParent}/${kind.folder}`;
+        folder = `${base}/${year}`;
+        reason = `Kept in subfolder; ${kind.label} from ${year}`;
+      } else {
+        const alreadyKind = existingParent
+          .toLowerCase()
+          .split('/')
+          .some((seg) => seg === kind.folder.toLowerCase());
+        folder = alreadyKind ? existingParent : `${existingParent}/${kind.folder}`;
+        reason = `Kept inside ${existingTop}`;
+      }
     } else if (choices.groupBy === 'year') {
       folder = year;
       reason = `Last changed in ${year}`;
@@ -261,9 +467,9 @@ export function offlinePlan(files: ScannedFileMeta[], choices: OfflineChoices = 
 
   return {
     planSummary: `Sorted ${files.length} files into ${folders.size} folders using built-in rules on your device. Nothing was sent over the internet.`,
-    categoriesCreated: [...folders.entries()].map(([folderPath, n]) => ({
+    categoriesCreated: [...folders.entries()].map(([folderPath, count]) => ({
       folderPath,
-      description: `${n} ${n === 1 ? 'file' : 'files'}`,
+      description: `${count} ${count === 1 ? 'file' : 'files'}`,
     })),
     operations,
   };

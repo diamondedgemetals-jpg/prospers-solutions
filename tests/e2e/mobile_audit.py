@@ -1,4 +1,4 @@
-import re
+import os
 """Walk every screen on phone sizes (Android Chrome + iPhone Safari engine) and report layout problems."""
 import glob, json, re, sys
 from playwright.sync_api import sync_playwright
@@ -12,7 +12,8 @@ DEVICES = [
 ]
 CHECK = r"""() => {
   const vw = window.innerWidth, out = { docWidth: document.documentElement.scrollWidth, vw, wide: [], small: [], zoomy: [] };
-  const visible = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
+  const visible = (el) => { if (el.closest('[inert], .spa-view-inactive')) return false;
+    const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
     return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
   const inScroller = (el) => { for (let p = el.parentElement; p; p = p.parentElement) {
     const ox = getComputedStyle(p).overflowX; if (ox === 'auto' || ox === 'scroll' || ox === 'hidden') return true; } return false; };
@@ -40,6 +41,10 @@ CHECK = r"""() => {
 REPORT = {}
 
 
+def chrome_kwargs():
+    return {'executable_path': '/usr/bin/google-chrome', 'args': ['--no-sandbox']} if os.path.exists('/usr/bin/google-chrome') else {'args': ['--no-sandbox']}
+
+
 def check(pg, dev, screen):
     r = pg.evaluate(CHECK)
     pg.screenshot(path=f'/tmp/pt/m-{dev}-{screen}.png', full_page=False)
@@ -53,23 +58,34 @@ def check(pg, dev, screen):
 
 
 def run(p, dev, engine, w, h, ua):
-    br = getattr(p, engine).launch(**({'executable_path': '/usr/bin/google-chrome', 'args': ['--no-sandbox']} if engine == 'chromium' else {}))
+    br = getattr(p, engine).launch(**(chrome_kwargs() if engine == 'chromium' else {}))
     kw = dict(viewport={'width': w, 'height': h}, user_agent=ua, has_touch=True, accept_downloads=True)
     if engine == 'chromium': kw['is_mobile'] = True
     ctx = br.new_context(**kw)
     ctx.add_init_script('delete window.showDirectoryPicker;')
     pg = ctx.new_page(); pg.on('pageerror', lambda e: print(dev, 'PAGE ERROR', e))
     pg.goto(APP); pg.wait_for_timeout(800)
-    check(pg, dev, '1-research')
-    pg.locator('button:visible').filter(has_text=re.compile(r'^(Device File Organizer|Organizer)$')).first.click(); pg.wait_for_timeout(500)
-    check(pg, dev, '2-organizer-start')
+    # App now opens on Organizer by default
+    check(pg, dev, '1-organizer-start')
+    if dev == 'android-small':
+        for code, label in [('fr', 'Français'), ('es', 'Español'), ('hi', 'हिन्दी'), ('en', 'English')]:
+            pg.locator('header button[aria-haspopup="menu"]').tap()
+            pg.get_by_role('menuitemradio', name=re.compile(label)).tap()
+            pg.wait_for_timeout(200)
+            check(pg, dev, f'1b-lang-{code}')
+    pg.locator('header nav button:visible').filter(has_text=re.compile(r'^(Web Research|Research)$')).first.tap(); pg.wait_for_timeout(500)
+    check(pg, dev, '2-research')
+    pg.locator('header nav button:visible').filter(has_text=re.compile(r'^(Device File Organizer|Organizer)$')).first.tap(); pg.wait_for_timeout(500)
     files = sorted(glob.glob(f'{DATA}/u1-Downloads/*.*')) + sorted(glob.glob(f'{DATA}/u3-Photos/*'))[:4]
     pg.locator('input[type=file]').nth(1).set_input_files(files)
     pg.get_by_text('Private Mode:').wait_for(timeout=20000); pg.get_by_text('Private Mode:').click()
     check(pg, dev, '3-scanned')
-    pg.get_by_role('button', name=re.compile('Next: 5 Questions')).click(); pg.get_by_text('I agree to these 5 answers').wait_for(timeout=20000)
+    pg.get_by_role('button', name=re.compile('Next: 5 Questions')).click()
+    cb = pg.locator('label:has-text("I agree to these 5 answers") input[type=checkbox]')
+    cb.wait_for(timeout=20000)
     check(pg, dev, '4-questions')
-    pg.get_by_text('I agree to these 5 answers').click(); pg.get_by_role('button', name='Organize My Files').click()
+    if not cb.is_checked(): cb.tap()
+    pg.get_by_role('button', name='Organize My Files').click()
     pg.get_by_role('button', name='Save', exact=True).wait_for(timeout=20000)
     check(pg, dev, '5-review-folders')
     # pick a file: the "now tap a folder" bar must be visible, not under the top bar
@@ -92,7 +108,10 @@ def run(p, dev, engine, w, h, ua):
         pg.get_by_role('button', name='Save', exact=True).tap()
     pg.get_by_text('Where are my files?').wait_for(timeout=20000)
     check(pg, dev, '9-done')
-    pg.goto(APP); pg.locator('button:visible').filter(has_text=re.compile(r'^(Device File Organizer|Organizer)$')).first.click(); pg.wait_for_timeout(500)
+    pg.goto(APP)
+    if pg.get_by_role('heading', name='Organize your files').count() == 0:
+        pg.locator('header nav button:visible').filter(has_text=re.compile(r'^(Device File Organizer|Organizer)$')).first.tap()
+    pg.wait_for_timeout(500)
     with pg.expect_file_chooser() as fc: pg.get_by_role('button', name='Sort My Photos').tap()
     fc.value.set_files(sorted(glob.glob(f'{DATA}/u3-Photos/*')))
     pg.get_by_role('button', name=re.compile(r'Save \d+ Photo')).wait_for(timeout=30000)
@@ -109,8 +128,13 @@ if __name__ == '__main__':
                 run(p, *d)
             except Exception as e:
                 REPORT.setdefault(d[0], {})['CRASH'] = [str(e).splitlines()[0][:300]]
+    problems = 0
     for dev, screens in REPORT.items():
         print(f'\n##### {dev}')
         for s, issues in screens.items():
+            problems += len(issues)
             print(f'  {s}: ' + ('OK' if not issues else ''))
             for i in issues: print('     -', i)
+    if problems:
+        sys.exit(1)
+

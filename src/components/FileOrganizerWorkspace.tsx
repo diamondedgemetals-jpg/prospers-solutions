@@ -1,4 +1,14 @@
-import { isPhoneApp, isSmallDevice, saveFile, writeToPhone, PHONE_SAVE_FOLDER } from "../lib/saveFile";
+import {
+  isPhoneApp,
+  isSmallDevice,
+  saveFile,
+  writeToPhone,
+  ensurePhoneStoragePermission,
+  freePhoneRunFolder,
+  deletePhoneRunFolder,
+  deletePhoneFiles,
+  PHONE_SAVE_FOLDER,
+} from "../lib/saveFile";
 import {
   PHOTO_EXTS,
   VIDEO_EXTS,
@@ -12,6 +22,7 @@ import {
 import { findProjectRoots, projectFolder, projectFor } from "../lib/projects";
 import { keepOriginalPhotoName, photoPlan } from "../lib/photoPlanner";
 import { apiFetch, readJson } from "../lib/api";
+import { useI18n } from "../lib/i18n";
 import {
   choicesFromAnswers,
   isCryptic,
@@ -21,7 +32,7 @@ import {
 } from "../lib/offlinePlanner";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import JSZip from "jszip";
-import { FolderBoard } from "./FolderBoard";
+import { FolderBoard, PhotoThumb } from "./FolderBoard";
 import { StepLine } from "./StepLine";
 import { NameIdea } from "./NameIdea";
 import {
@@ -30,9 +41,7 @@ import {
   CheckCircle2,
   Download,
   ExternalLink,
-  FileText,
   FolderInput,
-  FolderOpen,
   FolderSync,
   Loader2,
   RotateCcw,
@@ -43,6 +52,7 @@ import {
   Sparkles,
   Undo2,
   Upload,
+  X,
 } from "lucide-react";
 import type {
   ClarifyingQuestion,
@@ -109,14 +119,20 @@ type OrganizerStage =
   | "applying"
   | "done";
 
-const MAX_FILES = 2000;
+const MAX_FILES = 5000;
+const MAX_TOTAL_FOLDER_FILES = 25000;
+const CLIENT_ORGANIZE_CHUNK = 200;
+const CLIENT_PREVIEW_CHUNK = 20;
+const LIST_INITIAL_ROWS = 100;
+const LIST_ROWS_STEP = 150;
+const TERMS_AGREED_KEY = "prospers.termsAgreed.v1";
 /** Most photo previews sent to the AI in one run (the rest get date-based name ideas) */
 const PREVIEW_LIMIT = 60;
 /** Sort My Photos: how many photos go through in one run (the user taps "Next" for the rest) */
 export const PHOTO_BATCH = 500;
 /** Sort My Photos can take a whole phone gallery: it is worked through 500 at a time */
 const MAX_PHOTO_FILES = 20000;
-const fileCap = (photoMode: boolean) => (photoMode ? MAX_PHOTO_FILES : MAX_FILES);
+const fileCap = (photoMode: boolean) => (photoMode ? MAX_PHOTO_FILES : MAX_TOTAL_FOLDER_FILES);
 /** Folders inside folders: deep enough for any real project; only a guard against loops. */
 const MAX_DEPTH = 40;
 const MAX_SNIPPETS = 150;
@@ -128,8 +144,66 @@ const SKIP_NAMES = new Set([
   "desktop.ini",
   "node_modules",
 ]);
-const CRYPTIC_NAME =
-  /^(img|dsc|pxl|scan|screenshot|screen shot|untitled|document|image|photo|file|download|new )[\s_-]*\(?\d*/i;
+
+function parentDirOf(pathInRoot: string): string {
+  const parts = pathInRoot.replace(/\\/g, "/").split("/").filter(Boolean);
+  return parts.length > 1 ? parts.slice(0, -1).join("/") : "(top folder)";
+}
+
+/** Summarize every subfolder in a large directory so Gemini sees the whole tree before asking 5 questions. */
+function buildSubfolderSummary(records: LocalFileRecord[], maxFolders = 200) {
+  const map = new Map<string, { count: number; exts: Map<string, number> }>();
+  for (const r of records) {
+    const folder = parentDirOf(r.pathInRoot);
+    let entry = map.get(folder);
+    if (!entry) {
+      entry = { count: 0, exts: new Map() };
+      map.set(folder, entry);
+    }
+    entry.count++;
+    const ext = r.meta.extension || "other";
+    entry.exts.set(ext, (entry.exts.get(ext) ?? 0) + 1);
+  }
+  return Array.from(map.entries())
+    .sort((a, b) => b[1].count - a[1].count)
+    .slice(0, maxFolders)
+    .map(([folder, info]) => ({
+      folder,
+      count: info.count,
+      topTypes: Array.from(info.exts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 4)
+        .map(([ext, n]) => `${ext} (${n})`),
+    }));
+}
+
+/** Round-robin sample across every subfolder so no subfolder is hidden by the 160-file assess cap. */
+function buildStratifiedSample(records: LocalFileRecord[], limit = 160): ScannedFileMeta[] {
+  if (records.length <= limit) return records.map((r) => r.meta);
+  const buckets = new Map<string, ScannedFileMeta[]>();
+  for (const r of records) {
+    const folder = parentDirOf(r.pathInRoot);
+    const list = buckets.get(folder) ?? [];
+    list.push(r.meta);
+    buckets.set(folder, list);
+  }
+  const queues = Array.from(buckets.values());
+  const out: ScannedFileMeta[] = [];
+  let idx = 0;
+  while (out.length < limit) {
+    let pickedAny = false;
+    for (const q of queues) {
+      if (idx < q.length) {
+        out.push(q[idx]);
+        pickedAny = true;
+        if (out.length >= limit) break;
+      }
+    }
+    if (!pickedAny) break;
+    idx++;
+  }
+  return out;
+}
 
 const TEXT_PREVIEW_EXTENSIONS = new Set([
   "txt",
@@ -317,7 +391,8 @@ function triggerDownload(blob: Blob, fileName: string): Promise<string> {
   return saveFile(blob, fileName);
 }
 
-export function FileOrganizerWorkspace() {
+export function FileOrganizerWorkspace({ isActive = true }: { isActive?: boolean }) {
+  const { lang, t } = useI18n();
   const [stage, setStage] = useState<OrganizerStage>("select");
   const [command, setCommand] = useState<string>(
     "Organize my files into categories of similar items and clean up messy filenames.",
@@ -331,6 +406,7 @@ export function FileOrganizerWorkspace() {
     useState<boolean>(false);
   const [scanLimitNote, setScanLimitNote] = useState<string>("");
   const [scanProgress, setScanProgress] = useState<string>("");
+  const [organizeProgress, setOrganizeProgress] = useState<string>("");
 
   // Offline Mode: 'private' = user chose to keep everything on this device,
   // 'auto' = the server could not be reached, '' = using the AI server
@@ -372,8 +448,14 @@ export function FileOrganizerWorkspace() {
   >([]);
   const [questions, setQuestions] = useState<ClarifyingQuestion[]>([]);
   const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [userAgreedToOrganize, setUserAgreedToOrganize] =
-    useState<boolean>(false);
+  // Remember Terms agreement after first acceptance so repeat runs take fewer taps
+  const [userAgreedToOrganize, setUserAgreedToOrganize] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(TERMS_AGREED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
 
   // Step 2 Organization Blueprint & Execution state
   const [planSummary, setPlanSummary] = useState<string>("");
@@ -382,13 +464,24 @@ export function FileOrganizerWorkspace() {
   const [reviewView, setReviewView] = useState<"folders" | "list">("folders");
   const [selectedFolderFilter, setSelectedFolderFilter] =
     useState<string>("ALL");
+  const [listLimit, setListLimit] = useState<number>(LIST_INITIAL_ROWS);
+  // Photo preview modal state (shared by Folders and List views)
+  const [previewOp, setPreviewOp] = useState<FileOrganizationOperation | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string>("");
+  const previewDialogRef = useRef<HTMLDialogElement | null>(null);
   // Finish step: "Other ways to save" panel, and plain steps for finding the saved files
   const [showMoreSave, setShowMoreSave] = useState<boolean>(false);
   // Where the last save went (the user's own folder, or one they chose), for Undo
   const [appliedDestDir, setAppliedDestDir] = useState<FileSystemDirectoryHandle | null>(null);
   const [appliedFolderReused, setAppliedFolderReused] = useState<boolean>(false);
-  // Sort My Photos in parts: every part goes into the same chosen folder, asked once
+  // Android direct save tracking for in-app Undo Everything
+  const [appliedPhoneRunFolder, setAppliedPhoneRunFolder] = useState<string>("");
+  const [appliedPhoneFiles, setAppliedPhoneFiles] = useState<string[]>([]);
+  // Sort My Photos & large folders in parts: every part goes into the same folder
   const photoSaveRef = useRef<{ dest: FileSystemDirectoryHandle; runFolder: string } | null>(null);
+  const folderSaveRef = useRef<{ dest: FileSystemDirectoryHandle; runFolder: string } | null>(null);
+  const phonePhotoRunRef = useRef<string | null>(null);
+  const phoneFolderRunRef = useRef<string | null>(null);
   const [whereSteps, setWhereSteps] = useState<string[]>([]);
   const [removeOriginalsOnApply, setRemoveOriginalsOnApply] =
     useState<boolean>(false);
@@ -405,12 +498,86 @@ export function FileOrganizerWorkspace() {
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const filesInputRef = useRef<HTMLInputElement | null>(null);
   const photosInputRef = useRef<HTMLInputElement | null>(null);
+  const appendModeRef = useRef<boolean>(false);
   // "Sort My Photos": when true, the next scan goes straight to a sorted photo plan
   const photoModeRef = useRef<boolean>(false);
   const [photoRun, setPhotoRun] = useState<boolean>(false);
-  // Big photo picks are worked through PHOTO_BATCH at a time: the rest wait here
+  // Big photo & folder picks are worked through in parts: the rest wait here
   const photoQueueRef = useRef<LocalFileRecord[]>([]);
   const [photoBatch, setPhotoBatch] = useState<{ part: number; parts: number; total: number } | null>(null);
+  const folderQueueRef = useRef<LocalFileRecord[]>([]);
+  const [folderBatch, setFolderBatch] = useState<{ part: number; parts: number; total: number } | null>(null);
+
+  const filesById = useMemo(() => {
+    const map = new Map<string, File>();
+    for (const r of records) map.set(r.meta.id, r.file);
+    return map;
+  }, [records]);
+
+  // Keep native <dialog closedby="any"> synced with previewOp (+ Safari backdrop click fallback)
+  useEffect(() => {
+    const dlg = previewDialogRef.current;
+    if (!dlg) return;
+    if (previewOp) {
+      const file = filesById.get(previewOp.fileId);
+      const url = file ? URL.createObjectURL(file) : "";
+      setPreviewUrl(url);
+      if (!dlg.open) dlg.showModal();
+      return () => {
+        if (url) URL.revokeObjectURL(url);
+        setPreviewUrl("");
+      };
+    } else if (dlg.open) {
+      dlg.close();
+    }
+  }, [previewOp, filesById]);
+
+  useEffect(() => {
+    const dlg = previewDialogRef.current;
+    if (!dlg) return;
+    const onClose = () => setPreviewOp(null);
+    dlg.addEventListener("close", onClose);
+    const hasClosedBy = typeof HTMLDialogElement !== "undefined" && "closedBy" in HTMLDialogElement.prototype;
+    const onClick = (event: MouseEvent) => {
+      if (hasClosedBy || event.target !== dlg) return;
+      const rect = dlg.getBoundingClientRect();
+      const inside =
+        rect.top <= event.clientY &&
+        event.clientY <= rect.top + rect.height &&
+        rect.left <= event.clientX &&
+        event.clientX <= rect.left + rect.width;
+      if (!inside) dlg.close();
+    };
+    dlg.addEventListener("click", onClick);
+    return () => {
+      dlg.removeEventListener("close", onClose);
+      dlg.removeEventListener("click", onClick);
+    };
+  }, []);
+
+  // Android Back button: close preview dialog or step back inside Organizer before switching tabs
+  useEffect(() => {
+    const onBack = (e: Event) => {
+      if (!isActive) return;
+      if (previewOp && previewDialogRef.current?.open) {
+        previewDialogRef.current.close();
+        e.preventDefault();
+        return;
+      }
+      if (stage === "done") {
+        setStage("review");
+        e.preventDefault();
+      } else if (stage === "review") {
+        setStage(photoRun ? "select" : "questions");
+        e.preventDefault();
+      } else if (stage === "questions") {
+        setStage("select");
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("prospers:back", onBack);
+    return () => window.removeEventListener("prospers:back", onBack);
+  }, [isActive, previewOp, stage, photoRun]);
 
   useEffect(() => {
     setSavedStyles(loadSavedStyles());
@@ -433,8 +600,7 @@ export function FileOrganizerWorkspace() {
       duplicateCount: dupes.length,
       duplicateBytes: dupes.reduce((acc, r) => acc + r.meta.sizeBytes, 0),
       oldCount: records.filter((r) => r.meta.isOld).length,
-      crypticCount: records.filter((r) => CRYPTIC_NAME.test(r.meta.name))
-        .length,
+      crypticCount: records.filter((r) => isCryptic(r.meta.name)).length,
     };
   }, [records]);
 
@@ -462,6 +628,10 @@ export function FileOrganizerWorkspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [operations, selectedFolderFilter, photoRun]);
 
+  useEffect(() => {
+    setListLimit(LIST_INITIAL_ROWS);
+  }, [selectedFolderFilter, reviewView]);
+
   const approvedCount = operations.filter((o) => o.approved).length;
   const renamedCount = operations.filter(
     (o) => o.approved && o.wasRenamed,
@@ -469,9 +639,15 @@ export function FileOrganizerWorkspace() {
 
   const resetOrganizer = () => {
     photoSaveRef.current = null;
+    folderSaveRef.current = null;
+    phonePhotoRunRef.current = null;
+    phoneFolderRunRef.current = null;
+    appendModeRef.current = false;
     photoModeRef.current = false;
     photoQueueRef.current = [];
+    folderQueueRef.current = [];
     setPhotoBatch(null);
+    setFolderBatch(null);
     setPhotoRun(false);
     setStage("select");
     setRecords([]);
@@ -480,21 +656,25 @@ export function FileOrganizerWorkspace() {
     setErrorMessage("");
     setScanLimitNote("");
     setScanProgress("");
+    setOrganizeProgress("");
     setOverviewSummary("");
     setDetectedPatterns([]);
     setProposedCategories([]);
     setQuestions([]);
     setAnswers({});
-    setUserAgreedToOrganize(false);
     setPlanSummary("");
     setOperations([]);
     setSelectedFolderFilter("ALL");
+    setListLimit(LIST_INITIAL_ROWS);
+    setPreviewOp(null);
     setApplyProgressCount(0);
     setAppliedSummaryMessage("");
     setWhereSteps([]);
     setShowMoreSave(false);
     setAppliedEntries([]);
     setAppliedRunFolder("");
+    setAppliedPhoneRunFolder("");
+    setAppliedPhoneFiles([]);
     setUndoState("idle");
     setStyleSavedNote("");
     setOfflineReason("");
@@ -522,13 +702,17 @@ export function FileOrganizerWorkspace() {
       initialAnswers[q.id] = fromStyle || q.suggestedOptions?.[0] || "";
     });
     setAnswers(initialAnswers);
-    setUserAgreedToOrganize(false);
+    try {
+      setUserAgreedToOrganize(localStorage.getItem(TERMS_AGREED_KEY) === "1");
+    } catch {
+      // keep existing value
+    }
     setStyleSavedNote("");
     setStage("questions");
   };
 
   /** Flags old files and exact copies, then shows the scan. */
-  const finishScan = async (scanned: LocalFileRecord[], hitLimit: boolean) => {
+  const finishScan = async (scanned: LocalFileRecord[], hitLimit: boolean, isQueuedBatch = false) => {
     const cap = fileCap(photoModeRef.current);
     setScanLimitNote(
       hitLimit
@@ -536,14 +720,24 @@ export function FileOrganizerWorkspace() {
         : "",
     );
     // Sort My Photos: up to PHOTO_BATCH photos per run, the rest wait for "Sort Next"
-    if (photoModeRef.current && scanned.length > PHOTO_BATCH) {
+    if (photoModeRef.current && !isQueuedBatch && scanned.length > PHOTO_BATCH) {
       const total = scanned.length;
       photoQueueRef.current = scanned.slice(PHOTO_BATCH);
       scanned = scanned.slice(0, PHOTO_BATCH);
       setPhotoBatch({ part: 1, parts: Math.ceil(total / PHOTO_BATCH), total });
     }
+    // File Organizer: up to MAX_FILES (5,000) files per run, the rest wait for "Organize Next"
+    if (!photoModeRef.current && !isQueuedBatch && scanned.length > MAX_FILES) {
+      const total = scanned.length;
+      folderQueueRef.current = scanned.slice(MAX_FILES);
+      scanned = scanned.slice(0, MAX_FILES);
+      setFolderBatch({ part: 1, parts: Math.ceil(total / MAX_FILES), total });
+    }
     const now = new Date();
-    for (const r of scanned) r.meta.isOld = isOldFile(r.meta.lastModified, now);
+    for (const r of scanned) {
+      r.meta.isOld = isOldFile(r.meta.lastModified, now);
+      r.meta.duplicateOfPath = undefined;
+    }
 
     const byId = new Map(scanned.map((r) => [r.meta.id, r]));
     setScanProgress("Checking for exact copies...");
@@ -659,6 +853,8 @@ export function FileOrganizerWorkspace() {
     setPlanSummary("");
     setAppliedEntries([]);
     setAppliedRunFolder("");
+    setAppliedPhoneRunFolder("");
+    setAppliedPhoneFiles([]);
     setAppliedSummaryMessage("");
     setWhereSteps([]);
     setShowMoreSave(false);
@@ -671,7 +867,32 @@ export function FileOrganizerWorkspace() {
     photoModeRef.current = true;
     setStage("select");
     setScanProgress(`Getting the next ${next.length} photos ready...`);
-    await finishScan(next, false);
+    await finishScan(next, false, true);
+  };
+
+  /** "Organize Next": the next batch (up to 5,000) of a very large folder. */
+  const organizeNextFiles = async () => {
+    const queue = folderQueueRef.current;
+    if (queue.length === 0) return;
+    const next = queue.slice(0, MAX_FILES);
+    folderQueueRef.current = queue.slice(MAX_FILES);
+    const part = (folderBatch?.part ?? 1) + 1;
+    setFolderBatch((b) => (b ? { ...b, part } : b));
+    setOperations([]);
+    setPlanSummary("");
+    setAppliedEntries([]);
+    setAppliedRunFolder("");
+    setAppliedPhoneRunFolder("");
+    setAppliedPhoneFiles([]);
+    setAppliedSummaryMessage("");
+    setWhereSteps([]);
+    setShowMoreSave(false);
+    setUndoState("idle");
+    setErrorMessage("");
+    photoModeRef.current = false;
+    setStage("select");
+    setScanProgress(`Getting the next ${next.length} files ready...`);
+    await finishScan(next, false, true);
   };
 
   /** One tap: pick photos, then everything else happens automatically. */
@@ -722,6 +943,7 @@ export function FileOrganizerWorkspace() {
   const ingestFileList = async (
     fileList: FileList | File[],
     sourceName?: string,
+    append = false,
   ) => {
     const all = Array.from(fileList).filter((f) => {
       const rel =
@@ -738,8 +960,8 @@ export function FileOrganizerWorkspace() {
 
     setErrorMessage("");
     setScanProgress(`Reading ${arr.length} files...`);
-    const nextRecords: LocalFileRecord[] = [];
-    let snippets = 0;
+    const incoming: LocalFileRecord[] = [];
+    let snippets = append ? records.filter((r) => !!r.meta.previewSnippet).length : 0;
 
     for (let i = 0; i < arr.length; i++) {
       const file = arr[i];
@@ -752,18 +974,28 @@ export function FileOrganizerWorkspace() {
         : relPath;
       const rec = await buildRecord(file, i + 1, pathInRoot, relPath, snippets);
       if (rec.meta.previewSnippet) snippets++;
-      nextRecords.push(rec);
+      incoming.push(rec);
     }
 
-    const inferredFolder =
-      sourceName ||
-      (nextRecords[0]?.meta.relativePath.includes("/")
-        ? nextRecords[0].meta.relativePath.split("/")[0]
-        : `${nextRecords.length} selected files`);
+    let combined = incoming;
+    if (append && records.length > 0) {
+      const seen = new Set(records.map((r) => `${r.pathInRoot}|${r.meta.sizeBytes}|${r.meta.lastModified}`));
+      const extras = incoming.filter((r) => !seen.has(`${r.pathInRoot}|${r.meta.sizeBytes}|${r.meta.lastModified}`));
+      combined = [...records, ...extras].map((r, idx) => ({
+        ...r,
+        meta: { ...r.meta, id: `file_${idx + 1}` },
+      }));
+    } else {
+      const inferredFolder =
+        sourceName ||
+        (incoming[0]?.meta.relativePath.includes("/")
+          ? incoming[0].meta.relativePath.split("/")[0]
+          : `${incoming.length} selected files`);
+      setRootDirHandle(null);
+      setFolderLabel(inferredFolder);
+    }
 
-    setRootDirHandle(null);
-    setFolderLabel(inferredFolder);
-    await finishScan(nextRecords, all.length > cap);
+    await finishScan(combined, all.length > cap || combined.length > cap);
   };
 
   // Scan recursively via File System Access API (enables direct in-place folder & file changes!)
@@ -930,19 +1162,29 @@ export function FileOrganizerWorkspace() {
     setStage("assessing");
 
     const metas = records.map((r) => r.meta);
+    const hasSubfolders = records.some((r) => r.pathInRoot.includes("/"));
     const noInternet =
       typeof navigator !== "undefined" && navigator.onLine === false;
     if (privateMode || noInternet) {
       setOfflineReason(privateMode ? "private" : "auto");
-      showQuestions(offlineAssessment(metas), true);
+      showQuestions(offlineAssessment(metas, lang, hasSubfolders), true);
       return;
     }
 
     try {
+      const sample = buildStratifiedSample(records, 160);
+      const subfolderSummary = buildSubfolderSummary(records, 200);
       const response = await apiFetch("/api/files/assess", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ command, files: metas }),
+        body: JSON.stringify({
+          command,
+          files: sample,
+          subfolderSummary,
+          totalFileCount: metas.length,
+          hasSubfolders,
+          language: lang,
+        }),
       });
       const data = (await readJson(
         response,
@@ -956,17 +1198,26 @@ export function FileOrganizerWorkspace() {
       // Server asleep, offline, or out of AI quota: keep going with the built-in rules
       console.warn("Switching to Offline Mode:", err);
       setOfflineReason("auto");
-      showQuestions(offlineAssessment(metas), true);
+      showQuestions(offlineAssessment(metas, lang, hasSubfolders), true);
     }
   };
 
-  // STEP 2: User Answers the 5 Questions + Agrees -> Agent Organizes & Renames
+  // STEP 2: User Answers the 5 Questions + Agrees -> Agent Organizes & Suggests Names
   const handleAgreeAndOrganize = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!userAgreedToOrganize) return;
+    try {
+      localStorage.setItem(TERMS_AGREED_KEY, "1");
+    } catch {
+      // private window may block saving; continue
+    }
 
     setErrorMessage("");
+    setOrganizeProgress("");
     setStage("organizing");
+
+    const pathInRootById = new Map(records.map((r) => [r.meta.id, r.pathInRoot]));
+    const parsedChoices = choicesFromAnswers(questions.map((q) => answers[q.id]));
 
     try {
       const formattedAnswers = questions.map((q) => ({
@@ -985,62 +1236,91 @@ export function FileOrganizerWorkspace() {
       let summary = "";
 
       if (toAi.length > 0 && offlineReason) {
-        const plan = offlinePlan(
-          toAi,
-          choicesFromAnswers(questions.map((q) => answers[q.id])),
-        );
+        const plan = offlinePlan(toAi, parsedChoices, pathInRootById);
         aiOps.push(...plan.operations);
         summary = plan.planSummary;
       } else if (toAi.length > 0) {
-        try {
-          // Photos with names that say nothing (IMG_4021, 20261130_110447...): a small preview each,
-          // so the AI can see what's in them. Up to PREVIEW_LIMIT per run, about 2 MB in all.
-          const sendFiles: Array<ScannedFileMeta & { preview?: string }> = toAi.map((m) => ({ ...m }));
-          if (photoLook) {
-            const byIdRec = new Map(records.map((r) => [r.meta.id, r]));
-            let budget = 2_400_000;
-            let made = 0;
-            for (const m of sendFiles) {
-              if (made >= PREVIEW_LIMIT || budget <= 0) break;
-              if (!isCryptic(m.name)) continue;
-              const rec = byIdRec.get(m.id);
-              if (!rec) continue;
-              const preview = await makePreview(rec.file, m.extension.toLowerCase());
-              if (!preview || preview.length > 300_000) continue;
-              m.preview = preview;
-              budget -= preview.length;
-              made++;
+        // Photos with unclear names get small previews (up to PREVIEW_LIMIT, ~2.4 MB total)
+        const sendFiles: Array<ScannedFileMeta & { preview?: string }> = toAi.map((m) => ({ ...m }));
+        if (photoLook) {
+          const byIdRec = new Map(records.map((r) => [r.meta.id, r]));
+          let budget = 2_400_000;
+          let made = 0;
+          for (const m of sendFiles) {
+            if (made >= PREVIEW_LIMIT || budget <= 0) break;
+            if (!isCryptic(m.name) || !PHOTO_EXTS.has(m.extension.toLowerCase())) continue;
+            const rec = byIdRec.get(m.id);
+            if (!rec) continue;
+            const preview = await makePreview(rec.file, m.extension.toLowerCase());
+            if (!preview || preview.length > 300_000) continue;
+            m.preview = preview;
+            budget -= preview.length;
+            made++;
+          }
+        }
+
+        // Chunk into <=200 files AND <=20 image previews per request so big folders never time out
+        const chunks: Array<typeof sendFiles> = [];
+        const withPreviews = sendFiles.filter((f) => !!f.preview);
+        const withoutPreviews = sendFiles.filter((f) => !f.preview);
+        for (let i = 0; i < withPreviews.length; i += CLIENT_PREVIEW_CHUNK) {
+          chunks.push(withPreviews.slice(i, i + CLIENT_PREVIEW_CHUNK));
+        }
+        for (let i = 0; i < withoutPreviews.length; i += CLIENT_ORGANIZE_CHUNK) {
+          chunks.push(withoutPreviews.slice(i, i + CLIENT_ORGANIZE_CHUNK));
+        }
+
+        const seenFolders = new Set<string>();
+        let processed = 0;
+        let failedChunks = 0;
+        setOrganizeProgress(`Sorting your files... 0 of ${toAi.length}`);
+
+        for (const chunk of chunks) {
+          try {
+            const response = await apiFetch("/api/files/organize", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                command,
+                files: chunk,
+                proposedCategories,
+                answers: formattedAnswers,
+                existingFolders: Array.from(seenFolders).slice(0, 200),
+                language: lang,
+              }),
+            });
+            const data = (await readJson(
+              response,
+            )) as unknown as FileOrganizationPlanResponse & { error?: string };
+            if (!response.ok) {
+              throw new Error(
+                data.error || "Unable to generate the organization blueprint.",
+              );
+            }
+            const chunkOps = data.operations ?? [];
+            aiOps.push(...chunkOps);
+            for (const op of chunkOps) {
+              if (op.targetFolder) seenFolders.add(cleanFolderPath(op.targetFolder));
+            }
+            if (!summary && data.planSummary) summary = data.planSummary;
+          } catch (err) {
+            console.warn("Chunk fell back to offline rules:", err);
+            failedChunks++;
+            const fallback = offlinePlan(chunk, parsedChoices, pathInRootById);
+            aiOps.push(...fallback.operations);
+            for (const op of fallback.operations) {
+              seenFolders.add(cleanFolderPath(op.targetFolder));
             }
           }
-          const response = await apiFetch("/api/files/organize", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              command,
-              files: sendFiles,
-              proposedCategories,
-              answers: formattedAnswers,
-            }),
-          });
+          processed += chunk.length;
+          setOrganizeProgress(`Sorting your files... ${processed} of ${toAi.length}`);
+        }
 
-          const data = (await readJson(
-            response,
-          )) as unknown as FileOrganizationPlanResponse & { error?: string };
-          if (!response.ok) {
-            throw new Error(
-              data.error || "Unable to generate the organization blueprint.",
-            );
-          }
-          aiOps.push(...(data.operations ?? []));
-          summary = data.planSummary;
-        } catch (err) {
-          // Lost the server partway: finish with the built-in rules (simple defaults, since the
-          // questions answered were the AI's)
-          console.warn("Switching to Offline Mode for organizing:", err);
+        if (failedChunks === chunks.length) {
           setOfflineReason("auto");
-          const plan = offlinePlan(toAi);
-          aiOps.push(...plan.operations);
-          summary = `We couldn't reach the server, so we sorted your files by kind with built-in rules. ${plan.planSummary}`;
+          summary = `We couldn't reach the server, so we sorted your files with built-in rules.`;
+        } else if (failedChunks > 0) {
+          summary = `${summary} (Part of this folder used built-in rules because the AI was busy.)`.trim();
         }
       }
 
@@ -1056,7 +1336,7 @@ export function FileOrganizerWorkspace() {
       });
       const skippedByAi = toAi.filter((m) => !placed.has(m.id));
       if (skippedByAi.length > 0) {
-        for (const op of offlinePlan(skippedByAi).operations) {
+        for (const op of offlinePlan(skippedByAi, parsedChoices, pathInRootById).operations) {
           firstPass.push({ ...op, reason: `${op.reason} (sorted by type)` });
         }
       }
@@ -1071,11 +1351,11 @@ export function FileOrganizerWorkspace() {
             {
               ...op,
               // Clean the folder now, so what's on screen is exactly what gets saved.
-              // "Old Files" is only for files untouched for over a year: the app knows, so it overrules the AI.
+              // "Old Files" / "Archive" is only for files untouched for over a year.
               targetFolder: (() => {
                 const folder = cleanFolderPath(op.targetFolder);
-                if (!/^old files(\/|$)/i.test(folder) || rec.meta.isOld) return folder;
-                return cleanFolderPath(folder.replace(/^old files\/?/i, "") || kindOf(rec.meta).folder);
+                if (!/^(old files|archives?)(\/|$)/i.test(folder) || rec.meta.isOld) return folder;
+                return cleanFolderPath(folder.replace(/^(old files|archives?)\/?/i, "") || kindOf(rec.meta).folder);
               })(),
               newFileName: keptName,
               wasRenamed: false,
@@ -1100,7 +1380,7 @@ export function FileOrganizerWorkspace() {
         });
       }
 
-      // Software projects only work while their files stay together: leave them exactly as they are
+      // Software projects only work while their files stay together: categorize them intact inside Projects/<name>
       const roots = findProjectRoots(records.map((r) => r.pathInRoot));
       const projectFiles = new Map<string, number>();
       if (roots.length > 0) {
@@ -1111,13 +1391,13 @@ export function FileOrganizerWorkspace() {
           const name = root.split("/").pop() || root;
           projectFiles.set(name, (projectFiles.get(name) ?? 0) + 1);
           Object.assign(op, {
-            approved: false,
+            approved: true,
             targetFolder: projectFolder(rec.pathInRoot, root),
             newFileName: rec.meta.name,
             suggestedName: undefined,
             wasRenamed: false,
             tag: "normal",
-            reason: `Part of the "${name}" software project, left as it is so it keeps working`,
+            reason: `Software project "${name}" kept intact inside Projects`,
           });
         }
       }
@@ -1125,7 +1405,7 @@ export function FileOrganizerWorkspace() {
         projectFiles.size > 0
           ? ` ${projectFiles.size === 1 ? "1 software project" : `${projectFiles.size} software projects`} (${[...projectFiles]
               .map(([n, c]) => `${n}, ${c} files`)
-              .join("; ")}) ${projectFiles.size === 1 ? "was" : "were"} left exactly as ${projectFiles.size === 1 ? "it is" : "they are"}, so ${projectFiles.size === 1 ? "it keeps" : "they keep"} working. ${projectFiles.size === 1 ? "It's" : "They're"} in the Left Out box if you want to include ${projectFiles.size === 1 ? "it" : "them"}.`
+              .join("; ")}) ${projectFiles.size === 1 ? "was" : "were"} kept intact inside Projects so ${projectFiles.size === 1 ? "it keeps" : "they keep"} working.`
           : "";
 
       const dupNote =
@@ -1139,8 +1419,10 @@ export function FileOrganizerWorkspace() {
       );
       setOperations(makeDestinationsUnique(merged));
       setSelectedFolderFilter("ALL");
+      setOrganizeProgress("");
       setStage("review");
     } catch (err) {
+      setOrganizeProgress("");
       setErrorMessage(
         err instanceof Error
           ? err.message
@@ -1257,10 +1539,13 @@ export function FileOrganizerWorkspace() {
       setAppliedEntries(entries);
       setAppliedRunFolder(runFolder);
       setAppliedDestDir(dest);
+      setAppliedPhoneRunFolder("");
+      setAppliedPhoneFiles([]);
       setAppliedFolderReused(Boolean(reuseRunFolder));
       setUndoState("idle");
       const movedCount = moves.length;
-      const leftAfter = photoQueueRef.current.length;
+      const leftPhotos = photoQueueRef.current.length;
+      const leftFiles = folderQueueRef.current.length;
       setAppliedSummaryMessage(
         `Saved ${entries.length} ${photoRun ? "photos" : "files"} into the folder "${runFolder}" inside "${destLabel}". ` +
           (movedCount > 0
@@ -1269,7 +1554,11 @@ export function FileOrganizerWorkspace() {
           (failed > 0
             ? ` ${failed} files could not be copied and were left exactly where they were.`
             : "") +
-          (leftAfter > 0 ? ` ${leftAfter.toLocaleString()} more photos are waiting: tap "Sort Next" below.` : ""),
+          (leftPhotos > 0
+            ? ` ${leftPhotos.toLocaleString()} more photos are waiting: tap "Sort Next" below.`
+            : leftFiles > 0
+              ? ` ${leftFiles.toLocaleString()} more files are waiting: tap "Organize Next" below.`
+              : ""),
       );
       setWhereSteps([
         `Open your "${destLabel}" folder on this computer.`,
@@ -1283,15 +1572,39 @@ export function FileOrganizerWorkspace() {
       setErrorMessage(
         err instanceof Error
           ? `${err.message} Your original files were not changed.`
-          : 'Your browser blocked writing to that folder. Tap "Other ways", then "Download as one file (ZIP)".',
+          : 'Your browser blocked writing to that folder. Tap "More", then "Download as one file (ZIP)".',
       );
       setStage("review");
       return false;
     }
   };
 
-  // In-app undo: puts moved files back and removes the new folder
+  // In-app undo: puts moved files back and removes the new folder (desktop & Android app)
   const handleUndoApply = async () => {
+    if (isPhoneApp() && appliedPhoneRunFolder) {
+      setUndoState("working");
+      setErrorMessage("");
+      let problems = 0;
+      if (appliedFolderReused) {
+        problems = await deletePhoneFiles(appliedPhoneFiles);
+      } else {
+        try {
+          await deletePhoneRunFolder(appliedPhoneRunFolder);
+        } catch {
+          problems = 1;
+        }
+      }
+      setUndoState("done");
+      setAppliedSummaryMessage(
+        problems === 0
+          ? appliedFolderReused
+            ? `Undone. The ${appliedPhoneFiles.length} items from this part were removed from "${appliedPhoneRunFolder}". Your originals were never touched.`
+            : `Undone. "${appliedPhoneRunFolder}" was removed from Documents › ${PHONE_SAVE_FOLDER}. Your originals were never touched.`
+          : `Mostly undone. ${problems} items need a manual check inside Documents › ${PHONE_SAVE_FOLDER} › ${appliedPhoneRunFolder}.`,
+      );
+      return;
+    }
+
     if (!appliedDestDir || !appliedRunFolder) return;
     setUndoState("working");
     setErrorMessage("");
@@ -1327,7 +1640,7 @@ export function FileOrganizerWorkspace() {
     }
 
     if (problems === 0 && appliedFolderReused) {
-      // Earlier photo parts live in this folder too: only take out what this save added
+      // Earlier batch parts live in this folder too: only take out what this save added
       for (const entry of appliedEntries) {
         try {
           await entry.destDir.removeEntry(entry.destName);
@@ -1347,7 +1660,7 @@ export function FileOrganizerWorkspace() {
     setAppliedSummaryMessage(
       problems === 0
         ? appliedFolderReused
-          ? `Undone. The ${appliedEntries.length} photos from this part were taken back out of "${appliedRunFolder}". Your originals were never touched.`
+          ? `Undone. The ${appliedEntries.length} items from this part were taken back out of "${appliedRunFolder}". Your originals were never touched.`
           : `Undone. Every file is back where it was, and "${appliedRunFolder}" was removed.`
         : `Mostly undone. ${problems} files need a manual check, so "${appliedRunFolder}" was kept. Nothing was deleted.`,
     );
@@ -1357,7 +1670,9 @@ export function FileOrganizerWorkspace() {
   const saveBaseName = () => {
     const label = cleanSegment(folderLabel || "My files").slice(0, 60) || "My files";
     const base = `${label} - Sorted by Prospers`;
-    return photoBatch && photoBatch.parts > 1 ? `${base} (part ${photoBatch.part} of ${photoBatch.parts})` : base;
+    if (photoBatch && photoBatch.parts > 1) return `${base} (part ${photoBatch.part} of ${photoBatch.parts})`;
+    if (folderBatch && folderBatch.parts > 1) return `${base} (part ${folderBatch.part} of ${folderBatch.parts})`;
+    return base;
   };
 
   const summaryText = (ops: FileOrganizationOperation[]) =>
@@ -1375,7 +1690,7 @@ export function FileOrganizerWorkspace() {
       ),
     ].join("\n");
 
-  // ONE TAP Download. Phone app: straight into Documents/Prospers, folders and all.
+  // ONE TAP Download. Phone app: straight into Documents/Prospers/<timestamped folder> with Undo.
   // Browsers: ZIP download(s), split automatically if it's too big for this device's memory.
   const handleDownloadOrganizedZip = async () => {
     const { ops, byId } = finalApprovedOps();
@@ -1383,29 +1698,51 @@ export function FileOrganizerWorkspace() {
     setIsBuildingZip(true);
     setErrorMessage("");
     const baseName = saveBaseName();
-    const leftAfter = photoQueueRef.current.length;
+    const leftPhotos = photoQueueRef.current.length;
+    const leftFiles = folderQueueRef.current.length;
     const nextNote =
-      leftAfter > 0 ? ` ${leftAfter.toLocaleString()} more photos are waiting: tap "Sort Next" below.` : "";
+      leftPhotos > 0
+        ? ` ${leftPhotos.toLocaleString()} more photos are waiting: tap "Sort Next" below.`
+        : leftFiles > 0
+          ? ` ${leftFiles.toLocaleString()} more files are waiting: tap "Organize Next" below.`
+          : "";
 
     try {
-      // Phone app: write each file into its folder. No ZIP, no Share menu.
+      // Phone app: write each file into a unique dated folder ("Sorted by Prospers - ..."), with in-app Undo.
       if (isPhoneApp()) {
+        await ensurePhoneStoragePermission();
+        const reuseTarget =
+          (photoRun && phonePhotoRunRef.current) ||
+          (!photoRun && folderBatch && phoneFolderRunRef.current) ||
+          null;
+        const phoneFolder = reuseTarget ?? (await freePhoneRunFolder(runFolderName()));
+        const writtenPaths: string[] = [];
         let saved = 0;
         try {
           for (const op of ops) {
-            await writeToPhone(`${baseName}/${op.targetFolder}/${op.newFileName}`, byId.get(op.fileId)!.file);
+            const relPath = `${phoneFolder}/${op.targetFolder}/${op.newFileName}`;
+            await writeToPhone(relPath, byId.get(op.fileId)!.file);
+            writtenPaths.push(relPath);
             saved++;
             if (saved % 10 === 0) setApplyProgressCount(saved);
           }
-          await writeToPhone(`${baseName}/${SUMMARY_FILE_NAME}`, new Blob([summaryText(ops)], { type: "text/plain" }));
+          const summaryPath = `${phoneFolder}/${SUMMARY_FILE_NAME}`;
+          await writeToPhone(summaryPath, new Blob([summaryText(ops)], { type: "text/plain" }));
+          if (photoRun) phonePhotoRunRef.current = phoneFolder;
+          else if (folderBatch) phoneFolderRunRef.current = phoneFolder;
           setAppliedEntries([]);
-          setAppliedRunFolder("");
+          setAppliedDestDir(null);
+          setAppliedPhoneRunFolder(phoneFolder);
+          setAppliedPhoneFiles(writtenPaths);
+          setAppliedFolderReused(Boolean(reuseTarget));
+          setAppliedRunFolder(phoneFolder);
+          setUndoState("idle");
           setAppliedSummaryMessage(
-            `Saved ${ops.length} files to Documents › ${PHONE_SAVE_FOLDER} › ${baseName}. Your original files were not changed.${nextNote}`,
+            `Saved ${ops.length} files to Documents › ${PHONE_SAVE_FOLDER} › ${phoneFolder}. Your original files were not changed.${nextNote}`,
           );
           setWhereSteps([
             "Open your phone's Files app.",
-            `Go to Documents › ${PHONE_SAVE_FOLDER} › ${baseName}.`,
+            `Go to Documents › ${PHONE_SAVE_FOLDER} › ${phoneFolder}.`,
             "Your sorted folders are in there.",
           ]);
           setStage("done");
@@ -1413,7 +1750,7 @@ export function FileOrganizerWorkspace() {
         } catch (err) {
           if (saved > 0) {
             throw new Error(
-              `Saved ${saved} of ${ops.length} files to Documents › ${PHONE_SAVE_FOLDER} › ${baseName}, then the phone stopped us (it may be full). Nothing was deleted.`,
+              `Saved ${saved} of ${ops.length} files to Documents › ${PHONE_SAVE_FOLDER} › ${phoneFolder}, then the phone stopped us (it may be full). Nothing was deleted.`,
             );
           }
           console.warn("Direct save refused, using the Share menu instead:", err);
@@ -1444,6 +1781,8 @@ export function FileOrganizerWorkspace() {
 
       setAppliedEntries([]);
       setAppliedRunFolder("");
+      setAppliedPhoneRunFolder("");
+      setAppliedPhoneFiles([]);
       setAppliedSummaryMessage(
         (parts.length > 1
           ? `Downloaded ${ops.length} organized files in ${parts.length} parts (too big for one download on this device).`
@@ -1477,25 +1816,40 @@ export function FileOrganizerWorkspace() {
     }
   };
 
-  // Sort My Photos, opt-in: the AI looks at small previews and suggests names that say what's in each photo.
-  // Folders stay as they are (by date); only name ideas change. 60 photos per request.
+  // Sort My Photos, opt-in: sends ONLY small previews of unclear, non-duplicate photos (20 per batch)
   const getAiPhotoIdeas = async () => {
     const byIdRec = new Map(records.map((r) => [r.meta.id, r]));
-    const targets = operations.filter((o) => o.approved && o.tag !== "duplicate" && byIdRec.has(o.fileId));
-    if (targets.length === 0) return;
-    setPhotoAi({ state: "working", note: `Looking at your photos... 0 of ${targets.length}` });
+    const targets = operations.filter((o) => {
+      if (!o.approved || o.tag === "duplicate") return false;
+      const rec = byIdRec.get(o.fileId);
+      if (!rec) return false;
+      const ext = rec.meta.extension.toLowerCase();
+      return PHOTO_EXTS.has(ext) && isCryptic(rec.meta.name);
+    });
+    if (targets.length === 0) {
+      setPhotoAi({
+        state: "done",
+        note: "Your photos already have clear names — no previews were sent.",
+      });
+      return;
+    }
+    const cappedTargets = targets.slice(0, PREVIEW_LIMIT);
+    setPhotoAi({ state: "working", note: `Looking at your photos... 0 of ${cappedTargets.length}` });
     const ideas = new Map<string, string>();
     let looked = 0;
     let failed = false;
-    for (let i = 0; i < targets.length; i += PREVIEW_LIMIT) {
-      const chunk = targets.slice(i, i + PREVIEW_LIMIT);
+    for (let i = 0; i < cappedTargets.length; i += CLIENT_PREVIEW_CHUNK) {
+      const chunk = cappedTargets.slice(i, i + CLIENT_PREVIEW_CHUNK);
       const files: Array<ScannedFileMeta & { preview?: string }> = [];
       for (const op of chunk) {
         const rec = byIdRec.get(op.fileId)!;
         const preview = await makePreview(rec.file, rec.meta.extension.toLowerCase());
         if (preview && preview.length <= 300_000) files.push({ ...rec.meta, preview });
       }
-      if (files.length === 0) continue;
+      if (files.length === 0) {
+        looked += chunk.length;
+        continue;
+      }
       try {
         const response = await apiFetch("/api/files/organize", {
           method: "POST",
@@ -1504,6 +1858,7 @@ export function FileOrganizerWorkspace() {
             command: "Suggest a clear name for each photo that says what it shows, with the date taken in front.",
             files,
             proposedCategories: [],
+            language: lang,
             answers: [
               { question: "Want name ideas?", answer: "Yes, describe what each photo shows" },
               { question: "Put the date at the front?", answer: 'Yes, like "2024-03-12 - Name"' },
@@ -1522,7 +1877,7 @@ export function FileOrganizerWorkspace() {
         break;
       }
       looked += chunk.length;
-      setPhotoAi({ state: "working", note: `Looking at your photos... ${looked} of ${targets.length}` });
+      setPhotoAi({ state: "working", note: `Looking at your photos... ${looked} of ${cappedTargets.length}` });
     }
     if (ideas.size > 0) {
       // Keep the summary honest: small previews did go to the AI
@@ -1553,14 +1908,24 @@ export function FileOrganizerWorkspace() {
   // If the browser blocks writing to the folder, fall back to the download so it still works.
   const saveEverything = async () => {
     setShowMoreSave(false);
-    // 1) Picked a folder: save right inside it
+    // 1) Picked a folder: save right inside it (reuse run folder on queued >5,000-file batches)
     if (rootDirHandle && !photoRun) {
-      const ok = await handleApplyDirectlyToDisk(rootDirHandle, folderLabel);
-      if (ok) return;
+      let reuse: string | undefined = folderBatch && folderSaveRef.current ? folderSaveRef.current.runFolder : undefined;
+      let wanted = reuse;
+      if (folderBatch && !wanted) {
+        wanted = await freeFolderName(rootDirHandle, runFolderName());
+      }
+      const ok = await handleApplyDirectlyToDisk(rootDirHandle, folderLabel, wanted);
+      if (ok) {
+        if (folderBatch && wanted && !folderSaveRef.current) {
+          folderSaveRef.current = { dest: rootDirHandle, runFolder: wanted };
+        }
+        return;
+      }
       setErrorMessage("");
     } else if (canSaveIntoFolders()) {
       // 2) Picked files or photos on Chrome/Edge: ask where to put them, then write the folders there
-      let target = photoSaveRef.current;
+      let target = photoRun ? photoSaveRef.current : folderBatch ? folderSaveRef.current : null;
       if (!target) {
         try {
           const dest = await (window as DirectoryPickerWindow).showDirectoryPicker!({
@@ -1576,11 +1941,14 @@ export function FileOrganizerWorkspace() {
         }
       }
       if (target) {
-        const reuse = photoRun && photoSaveRef.current ? target.runFolder : undefined;
+        const reuse =
+          (photoRun && photoSaveRef.current ? target.runFolder : undefined) ??
+          (!photoRun && folderBatch && folderSaveRef.current ? target.runFolder : undefined);
         if (!reuse) target = { ...target, runFolder: await freeFolderName(target.dest, target.runFolder) };
         const ok = await handleApplyDirectlyToDisk(target.dest, target.dest.name, reuse ?? target.runFolder);
         if (ok) {
           if (photoRun) photoSaveRef.current = target;
+          else if (folderBatch) folderSaveRef.current = target;
           if (!reuse) setAppliedFolderReused(false);
           return;
         }
@@ -1623,6 +1991,9 @@ export function FileOrganizerWorkspace() {
     (q) => (answers[q.id] ?? "").trim().length > 0,
   );
 
+  const previewFile = previewOp ? filesById.get(previewOp.fileId) : undefined;
+  const visibleListOps = filteredOperations.slice(0, listLimit);
+
   return (
     <div className="space-y-8">
       {/* Hidden native file inputs for universal browser & iframe support */}
@@ -1636,7 +2007,7 @@ export function FileOrganizerWorkspace() {
         className="hidden"
         onChange={(e) => {
           if (e.target.files && e.target.files.length > 0) {
-            ingestFileList(e.target.files);
+            void ingestFileList(e.target.files);
           }
           e.target.value = "";
         }}
@@ -1647,8 +2018,10 @@ export function FileOrganizerWorkspace() {
         multiple
         className="hidden"
         onChange={(e) => {
+          const shouldAppend = appendModeRef.current;
+          appendModeRef.current = false;
           if (e.target.files && e.target.files.length > 0) {
-            ingestFileList(e.target.files);
+            void ingestFileList(e.target.files, undefined, shouldAppend);
           }
           e.target.value = "";
         }}
@@ -1662,7 +2035,7 @@ export function FileOrganizerWorkspace() {
         className="hidden"
         onChange={(e) => {
           if (e.target.files && e.target.files.length > 0) {
-            ingestFileList(e.target.files, "Your photos");
+            void ingestFileList(e.target.files, "Your photos");
           } else {
             photoModeRef.current = false;
           }
@@ -1673,12 +2046,12 @@ export function FileOrganizerWorkspace() {
       {/* Where am I? Photos skip the questions, so they only have 2 steps */}
       {photoRun || (stage === "select" && photoModeRef.current && !!scanProgress) ? (
         <StepLine
-          steps={["Pick photos", "Save"]}
+          steps={[t("stepPickPhotos"), t("stepSave")]}
           current={stage === "done" ? 3 : stage === "select" ? 1 : 2}
         />
       ) : (
         <StepLine
-          steps={["Upload", "5 questions", "Save"]}
+          steps={[t("stepUpload"), t("stepQuestions"), t("stepSave")]}
           current={
             stage === "done"
               ? 4
@@ -1702,17 +2075,17 @@ export function FileOrganizerWorkspace() {
             onClick={() => setErrorMessage("")}
             className="px-3 py-1 text-xs font-semibold bg-white border border-red-300 rounded-lg hover:bg-red-100 cursor-pointer"
           >
-            Dismiss
+            {t("dismiss")}
           </button>
         </div>
       )}
 
-      {/* STAGE 1: SELECT DEVICE FOLDER / FILES & ENTER COMMAND */}
+      {/* STAGE 1: SELECT DEVICE FOLDER / FILES */}
       {stage === "select" && (
         <div className="max-w-xl mx-auto space-y-4">
           <section className="text-center space-y-1 pt-1">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">Organize your files</h1>
-            <p className="text-sm text-slate-600">Upload. Answer 5 questions. Save.</p>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">{t("orgTitle")}</h1>
+            <p className="text-sm text-slate-600">{t("orgSubtitle")}</p>
           </section>
 
           {records.length === 0 || scanProgress ? (
@@ -1721,7 +2094,6 @@ export function FileOrganizerWorkspace() {
               onDrop={(e) => {
                 e.preventDefault();
                 photoModeRef.current = false;
-                // Everything has to be grabbed right now: the browser forgets it after this moment
                 const items = Array.from(e.dataTransfer.items ?? []).filter((i) => i.kind === "file");
                 const handles = items.map((i) =>
                   (i as DataTransferItem & {
@@ -1731,7 +2103,6 @@ export function FileOrganizerWorkspace() {
                 const entries = items.map((i) => i.webkitGetAsEntry?.() ?? null);
                 const files = Array.from(e.dataTransfer.files ?? []);
                 void (async () => {
-                  // Chrome/Edge, one folder: works exactly like Pick a Folder (and can save back into it)
                   if (items.length === 1 && handles[0]) {
                     const h = await handles[0].catch(() => null);
                     if (h && h.kind === "directory") {
@@ -1739,46 +2110,62 @@ export function FileOrganizerWorkspace() {
                       return;
                     }
                   }
-                  // Any browser, folders inside the drop: read everything in them
                   if (entries.some((en) => en?.isDirectory)) {
                     setScanProgress("Reading your folder...");
                     const collected = await readDroppedEntries(entries.filter(Boolean) as FileSystemEntry[]);
                     setScanProgress("");
                     const label = entries.length === 1 && entries[0] ? entries[0].name : "Dropped Files";
-                    if (collected.length > 0) ingestFileList(collected, label);
+                    if (collected.length > 0) void ingestFileList(collected, label);
                     else setErrorMessage("We could not find any files to organize there.");
                     return;
                   }
-                  if (files.length > 0) ingestFileList(files, "Dropped Files");
+                  if (files.length > 0) void ingestFileList(files, "Dropped Files");
                 })();
               }}
               className="bg-white border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-2xl p-6 text-center space-y-3 transition-colors"
             >
               <div className="flex flex-wrap items-center justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    photoModeRef.current = false;
-                    filesInputRef.current?.click();
-                  }}
-                  disabled={!!scanProgress}
-                  className="inline-flex items-center gap-2 px-6 py-3 text-sm font-bold text-white bg-blue-600 rounded-xl hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
-                >
-                  <Upload className="w-4 h-4" />
-                  <span>Upload Files</span>
-                </button>
-                {!isSmallDevice() && (
+                {!isSmallDevice() ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        photoModeRef.current = false;
+                        void handlePickDeviceFolder();
+                      }}
+                      disabled={!!scanProgress}
+                      className="inline-flex items-center gap-2 px-6 py-3 text-sm font-bold text-white bg-blue-600 rounded-xl hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
+                    >
+                      <FolderInput className="w-4 h-4" />
+                      <span>{t("orgPickFolder")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        photoModeRef.current = false;
+                        appendModeRef.current = false;
+                        filesInputRef.current?.click();
+                      }}
+                      disabled={!!scanProgress}
+                      className="inline-flex items-center gap-2 px-4 py-3 text-sm font-bold text-slate-800 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+                    >
+                      <Upload className="w-4 h-4" />
+                      <span>{t("orgPickFiles")}</span>
+                    </button>
+                  </>
+                ) : (
                   <button
                     type="button"
                     onClick={() => {
                       photoModeRef.current = false;
-                      void handlePickDeviceFolder();
+                      appendModeRef.current = false;
+                      filesInputRef.current?.click();
                     }}
                     disabled={!!scanProgress}
-                    className="inline-flex items-center gap-2 px-4 py-3 text-sm font-bold text-slate-800 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+                    className="inline-flex items-center gap-2 px-6 py-3 text-sm font-bold text-white bg-blue-600 rounded-xl hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
                   >
-                    <FolderInput className="w-4 h-4" />
-                    <span>Upload a Folder</span>
+                    <Upload className="w-4 h-4" />
+                    <span>{t("orgUploadFiles")}</span>
                   </button>
                 )}
               </div>
@@ -1789,10 +2176,10 @@ export function FileOrganizerWorkspace() {
                 </p>
               ) : (
                 <p className="text-xs text-slate-500">
-                  {isSmallDevice() ? "Pick the files you want to tidy up." : "Or drag files or a folder here."}
+                  {isSmallDevice() ? t("orgHintMobile") : t("orgHintDesktop")}
                 </p>
               )}
-              <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+              <label className="inline-flex items-center gap-2 min-h-[32px] py-1 text-xs text-slate-600 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={privateMode}
@@ -1800,34 +2187,35 @@ export function FileOrganizerWorkspace() {
                   className="w-4 h-4 accent-blue-600"
                 />
                 <span>
-                  <span className="font-semibold">Private Mode:</span> nothing leaves this device
+                  <span className="font-semibold">{t("orgPrivateModeLabel")}</span> {t("orgPrivateModeDesc")}
                 </span>
               </label>
               {iframePickerFallbackNote && (
                 <p className="text-xs text-slate-500">
-                  Tip: open the{" "}
+                  {t("orgIframeTipStart")}{" "}
                   <a href={window.location.href} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline inline-flex items-center gap-1">
-                    app in its own tab <ExternalLink className="w-3 h-3" />
+                    {t("orgIframeTipLink")} <ExternalLink className="w-3 h-3" />
                   </a>{" "}
-                  to save straight into your folder.
+                  {t("orgIframeTipEnd")}
                 </p>
               )}
             </section>
           ) : (
-            /* Files are in: one clear next step */
+            /* Files are in: clear next step + Add more files */
             <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
               <div className="flex items-center gap-3">
                 <CheckCircle2 className="w-6 h-6 text-emerald-600 shrink-0" />
                 <div className="min-w-0 flex-1">
                   <p className="text-base font-bold text-slate-900 tabular-nums">
-                    {records.length} {records.length === 1 ? "file" : "files"} ready
+                    {records.length.toLocaleString()} {records.length === 1 ? t("orgFileOne") : t("orgFileMany")} {t("orgReadyFiles")}
+                    {folderBatch && folderBatch.parts > 1 ? ` · Part ${folderBatch.part} ${t("orgOf")} ${folderBatch.parts}` : ""}
                   </p>
                   <p className="text-xs text-slate-500 tabular-nums truncate">
                     {[
                       formatBytes(totalSizeBytes),
-                      health.duplicateCount ? `${health.duplicateCount} ${health.duplicateCount === 1 ? "copy" : "copies"}` : "",
-                      health.oldCount ? `${health.oldCount} old` : "",
-                      health.crypticCount ? `${health.crypticCount} unclear ${health.crypticCount === 1 ? "name" : "names"}` : "",
+                      health.duplicateCount ? `${health.duplicateCount} ${health.duplicateCount === 1 ? t("orgCopyOne") : t("orgCopyMany")}` : "",
+                      health.oldCount ? `${health.oldCount} ${t("orgOld")}` : "",
+                      health.crypticCount ? `${health.crypticCount} ${health.crypticCount === 1 ? t("orgUnclearOne") : t("orgUnclearMany")}` : "",
                     ]
                       .filter(Boolean)
                       .join(" · ")}
@@ -1837,24 +2225,34 @@ export function FileOrganizerWorkspace() {
               {scanLimitNote && (
                 <p className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">{scanLimitNote}</p>
               )}
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={handleRunFirstAssessment}
-                  className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-bold text-white bg-blue-600 rounded-xl hover:bg-blue-700 cursor-pointer"
+                  className="flex-1 min-w-[10rem] inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-bold text-white bg-blue-600 rounded-xl hover:bg-blue-700 cursor-pointer"
                 >
-                  <span>Next: 5 Questions</span>
+                  <span>{t("orgNextQuestions")}</span>
                   <ArrowRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    appendModeRef.current = true;
+                    filesInputRef.current?.click();
+                  }}
+                  className="px-3.5 py-3 text-xs font-bold text-slate-800 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer"
+                >
+                  {t("orgAddMoreFiles")}
                 </button>
                 <button
                   type="button"
                   onClick={resetOrganizer}
                   className="px-3 py-3 text-xs font-bold text-slate-500 hover:text-slate-900 cursor-pointer"
                 >
-                  Start over
+                  {t("orgStartOver")}
                 </button>
               </div>
-              <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+              <label className="inline-flex items-center gap-2 min-h-[32px] py-1 text-xs text-slate-600 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={privateMode}
@@ -1862,11 +2260,11 @@ export function FileOrganizerWorkspace() {
                   className="w-4 h-4 accent-blue-600"
                 />
                 <span>
-                  <span className="font-semibold">Private Mode:</span> nothing leaves this device
+                  <span className="font-semibold">{t("orgPrivateModeLabel")}</span> {t("orgPrivateModeDesc")}
                 </span>
               </label>
               <details className="text-xs text-slate-600">
-                <summary className="cursor-pointer font-bold text-slate-500">See files</summary>
+                <summary className="cursor-pointer font-bold text-slate-500">{t("orgSeeFiles")}</summary>
                 <ul className="mt-2 max-h-40 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-lg">
                   {records.slice(0, 50).map((rec) => (
                     <li key={rec.meta.id} className="px-3 py-1.5 flex justify-between gap-3">
@@ -1874,7 +2272,11 @@ export function FileOrganizerWorkspace() {
                       <span className="text-slate-400 tabular-nums shrink-0">{formatBytes(rec.meta.sizeBytes)}</span>
                     </li>
                   ))}
-                  {records.length > 50 && <li className="px-3 py-1.5 text-center text-slate-400">+ {records.length - 50} more</li>}
+                  {records.length > 50 && (
+                    <li className="px-3 py-1.5 text-center text-slate-400">
+                      + {records.length - 50} {t("orgMoreFiles")}
+                    </li>
+                  )}
                 </ul>
               </details>
             </section>
@@ -1891,9 +2293,9 @@ export function FileOrganizerWorkspace() {
               <Images className="w-5 h-5 text-blue-600 shrink-0" />
               <span className="flex-1 min-w-0">
                 <span className="block text-sm font-bold text-slate-900">
-                  {scanProgress && photoModeRef.current ? "Sorting..." : "Sort My Photos"}
+                  {scanProgress && photoModeRef.current ? t("orgSortPhotosSorting") : t("orgSortPhotosTitle")}
                 </span>
-                <span className="block text-xs text-slate-500">Just photos? One tap: by date, copies set aside.</span>
+                <span className="block text-xs text-slate-500">{t("orgSortPhotosDesc")}</span>
               </span>
               <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
             </button>
@@ -1901,7 +2303,7 @@ export function FileOrganizerWorkspace() {
 
           {/* Everything else, out of the way */}
           <details className="bg-white border border-slate-200 rounded-2xl px-4 py-3 text-sm">
-            <summary className="cursor-pointer font-bold text-slate-700">Options</summary>
+            <summary className="cursor-pointer font-bold text-slate-700">{t("options")}</summary>
             <div className="pt-3 space-y-4">
               {!privateMode && (
                 <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer select-none">
@@ -1919,14 +2321,14 @@ export function FileOrganizerWorkspace() {
                     className="mt-0.5 w-4 h-4 accent-blue-600"
                   />
                   <span>
-                    <span className="font-semibold">AI photo name ideas</span>{" "}
-                    <span className="px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 text-[10px] font-bold">FREE PREVIEW</span>
-                    <span className="block text-slate-500">The AI looks at small previews of photos with unclear names.</span>
+                    <span className="font-semibold">{t("orgAiPhotoLabel")}</span>{" "}
+                    <span className="px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 text-[10px] font-bold">{t("orgFreePreview")}</span>
+                    <span className="block text-slate-500">{t("orgAiPhotoDesc")}</span>
                   </span>
                 </label>
               )}
               <div className="space-y-1.5">
-                <div className="text-xs font-semibold text-slate-800">Filing Style</div>
+                <div className="text-xs font-semibold text-slate-800">{t("orgFilingStyle")}</div>
                 <div className="flex flex-wrap gap-1.5">
                   {allStyles.map((s) => (
                     <span key={s.id} className="inline-flex items-center">
@@ -1945,7 +2347,7 @@ export function FileOrganizerWorkspace() {
                         <button
                           type="button"
                           onClick={() => deleteStyle(s.id)}
-                          aria-label={`Delete ${s.name}`}
+                          aria-label={`${t("delete")} ${s.name}`}
                           className="px-1.5 py-1 text-xs border border-l-0 border-slate-200 rounded-r-lg bg-white text-slate-400 hover:text-red-700 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1957,23 +2359,23 @@ export function FileOrganizerWorkspace() {
               </div>
               <div className="space-y-1.5">
                 <label htmlFor="organizer-command" className="text-xs font-semibold text-slate-800">
-                  Anything special? (optional)
+                  {t("orgAnythingSpecial")}
                 </label>
                 <textarea
                   id="organizer-command"
                   rows={2}
                   value={command}
                   onChange={(e) => setCommand(e.target.value)}
-                  placeholder="e.g. separate invoices by year"
+                  placeholder={t("orgCommandPlaceholder")}
                   className="w-full p-2.5 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:border-blue-600 resize-y"
                 />
               </div>
               <p className="text-xs text-slate-500">
                 {privateMode
-                  ? "Private Mode is on: nothing is sent anywhere."
+                  ? t("orgPrivacyPrivate")
                   : photoLook
-                    ? "Your files stay on your device. We send file names, dates, the first line of text files, and small previews of unclear photos to plan your folders."
-                    : "Your files stay on your device. We send only file names, dates and the first line of text files to plan your folders."}
+                    ? t("orgPrivacyWithPhotos")
+                    : t("orgPrivacyNoPhotos")}
               </p>
             </div>
           </details>
@@ -1984,7 +2386,9 @@ export function FileOrganizerWorkspace() {
       {stage === "assessing" && (
         <section className="max-w-xl mx-auto bg-white border border-slate-200 rounded-2xl p-6 flex items-center gap-3">
           <Loader2 className="w-5 h-5 text-blue-600 animate-spin shrink-0" />
-          <p className="text-sm font-bold text-slate-900 tabular-nums">Looking at your {records.length} files...</p>
+          <p className="text-sm font-bold text-slate-900 tabular-nums">
+            {t("orgLookingAt")} {records.length.toLocaleString()} {t("orgFileMany")}...
+          </p>
         </section>
       )}
 
@@ -1993,13 +2397,11 @@ export function FileOrganizerWorkspace() {
         <form onSubmit={handleAgreeAndOrganize} className="max-w-xl mx-auto">
           <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
             <div className="space-y-1">
-              <h2 className="text-xl font-bold text-slate-900">5 quick questions</h2>
-              <p className="text-sm text-slate-600">Tap an answer, or type your own. The first one is picked for you.</p>
+              <h2 className="text-xl font-bold text-slate-900">{t("orgFiveQuestions")}</h2>
+              <p className="text-sm text-slate-600">{t("orgFiveQuestionsDesc")}</p>
               {offlineReason && (
                 <p role="status" className="text-xs text-slate-500">
-                  {offlineReason === "private"
-                    ? "Private Mode: everything stays on your device."
-                    : "Working offline: built-in rules on your device, simpler name ideas."}
+                  {offlineReason === "private" ? t("orgOfflinePrivate") : t("orgOfflineAuto")}
                 </p>
               )}
             </div>
@@ -2038,7 +2440,7 @@ export function FileOrganizerWorkspace() {
                     onChange={(e) =>
                       setAnswers((prev) => ({ ...prev, [q.id]: e.target.value || q.suggestedOptions[0] || "" }))
                     }
-                    placeholder="Or type your own answer"
+                    placeholder={t("orgOwnAnswerPlaceholder")}
                     className="w-full px-3 py-1.5 text-sm bg-slate-50 border border-slate-200 rounded-lg placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-blue-600"
                   />
                 </li>
@@ -2049,11 +2451,20 @@ export function FileOrganizerWorkspace() {
               <input
                 type="checkbox"
                 checked={userAgreedToOrganize}
-                onChange={(e) => setUserAgreedToOrganize(e.target.checked)}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setUserAgreedToOrganize(checked);
+                  try {
+                    if (checked) localStorage.setItem(TERMS_AGREED_KEY, "1");
+                    else localStorage.removeItem(TERMS_AGREED_KEY);
+                  } catch {
+                    // ignore storage errors
+                  }
+                }}
                 className="mt-0.5 w-4 h-4 accent-blue-600"
               />
               <span>
-                <strong className="text-slate-900">I agree to these 5 answers</strong> and the{" "}
+                <strong className="text-slate-900">{t("orgAgreeStart")}</strong> {t("orgAgreeAnd")}{" "}
                 <button
                   type="button"
                   onClick={(e) => {
@@ -2062,9 +2473,9 @@ export function FileOrganizerWorkspace() {
                   }}
                   className="underline text-blue-700 cursor-pointer"
                 >
-                  Terms
+                  {t("footerTerms")}
                 </button>
-                . Nothing is renamed or deleted unless I choose it.
+                . {t("orgAgreeEnd")}
               </span>
             </label>
 
@@ -2074,20 +2485,20 @@ export function FileOrganizerWorkspace() {
                 onClick={() => setStage("select")}
                 className="px-3 py-3 text-xs font-bold text-slate-500 hover:text-slate-900 cursor-pointer"
               >
-                Back
+                {t("back")}
               </button>
               <button
                 type="submit"
                 disabled={!userAgreedToOrganize || !allFiveAnswered}
                 className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-bold text-white bg-blue-600 rounded-xl hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
               >
-                <span>Organize My Files</span>
+                <span>{t("orgOrganizeBtn")}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
 
             <details className="text-xs text-slate-600 border-t border-slate-100 pt-3">
-              <summary className="cursor-pointer font-bold text-slate-500">What we found · save these answers</summary>
+              <summary className="cursor-pointer font-bold text-slate-500">{t("orgWhatWeFound")}</summary>
               <div className="pt-3 space-y-3">
                 {overviewSummary && <p>{overviewSummary}</p>}
                 {detectedPatterns.length > 0 && (
@@ -2099,7 +2510,7 @@ export function FileOrganizerWorkspace() {
                 )}
                 {proposedCategories.length > 0 && (
                   <p className="text-slate-500">
-                    Likely folders: {proposedCategories.map((c) => `${c.name} (~${c.estimatedCount})`).join(", ")}
+                    {t("orgLikelyFolders")} {proposedCategories.map((c) => `${c.name} (~${c.estimatedCount})`).join(", ")}
                   </p>
                 )}
                 <div className="flex gap-2">
@@ -2108,7 +2519,7 @@ export function FileOrganizerWorkspace() {
                     type="text"
                     value={styleNameDraft}
                     onChange={(e) => setStyleNameDraft(e.target.value)}
-                    placeholder='Save answers as, e.g. "Home Downloads"'
+                    placeholder={t("orgSaveStylePlaceholder")}
                     className="flex-1 min-w-0 px-3 py-1.5 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
                   />
                   <button
@@ -2118,7 +2529,7 @@ export function FileOrganizerWorkspace() {
                     className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-45 cursor-pointer"
                   >
                     <Save className="w-3.5 h-3.5" />
-                    Save
+                    {t("save")}
                   </button>
                 </div>
                 {styleSavedNote && <p className="text-emerald-700">{styleSavedNote}</p>}
@@ -2132,7 +2543,9 @@ export function FileOrganizerWorkspace() {
       {stage === "organizing" && (
         <section className="max-w-xl mx-auto bg-white border border-slate-200 rounded-2xl p-6 flex items-center gap-3">
           <Loader2 className="w-5 h-5 text-blue-600 animate-spin shrink-0" />
-          <p className="text-sm font-bold text-slate-900 tabular-nums">Sorting your {records.length} files...</p>
+          <p className="text-sm font-bold text-slate-900 tabular-nums">
+            {organizeProgress || `${t("orgSortingFiles")} (${records.length.toLocaleString()})`}
+          </p>
         </section>
       )}
 
@@ -2142,18 +2555,20 @@ export function FileOrganizerWorkspace() {
           <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4">
             <div className="space-y-1">
               <h2 className="text-xl font-bold text-slate-900">
-                {photoRun ? "Your photos are sorted" : "Your files are sorted"}
+                {photoRun ? t("orgPhotosSorted") : t("orgFilesSorted")}
               </h2>
               <p className="text-sm text-slate-600 tabular-nums">
                 {photoRun && photoBatch
-                  ? `Photos ${((photoBatch.part - 1) * PHOTO_BATCH + 1).toLocaleString()}–${Math.min(photoBatch.part * PHOTO_BATCH, photoBatch.total).toLocaleString()} of ${photoBatch.total.toLocaleString()} · `
-                  : ""}
-                {approvedCount} {approvedCount === 1 ? "file" : "files"} in {folderCount}{" "}
-                {folderCount === 1 ? "folder" : "folders"}. Move anything, then tap Save.
+                  ? `Photos ${((photoBatch.part - 1) * PHOTO_BATCH + 1).toLocaleString()}–${Math.min(photoBatch.part * PHOTO_BATCH, photoBatch.total).toLocaleString()} ${t("orgOf")} ${photoBatch.total.toLocaleString()} · `
+                  : !photoRun && folderBatch
+                    ? `Files ${((folderBatch.part - 1) * MAX_FILES + 1).toLocaleString()}–${Math.min(folderBatch.part * MAX_FILES, folderBatch.total).toLocaleString()} ${t("orgOf")} ${folderBatch.total.toLocaleString()} · `
+                    : ""}
+                {approvedCount.toLocaleString()} {approvedCount === 1 ? t("orgFileOne") : t("orgFileMany")} · {folderCount}{" "}
+                {folderCount === 1 ? t("orgFolderOne") : t("orgFolderMany")}. {t("orgReviewHint")}
               </p>
               {planSummary && (
                 <details className="text-xs text-slate-500">
-                  <summary className="cursor-pointer font-bold">Details</summary>
+                  <summary className="cursor-pointer font-bold">{t("details")}</summary>
                   <p className="pt-1">{planSummary}</p>
                 </details>
               )}
@@ -2180,10 +2595,10 @@ export function FileOrganizerWorkspace() {
                     {photoAi.state === "working" || photoAi.state === "error" || photoAi.state === "done"
                       ? photoAi.note
                       : ideas.length === 0
-                        ? "Want names that say what's in each photo?"
+                        ? t("orgWantAiPhotoNames")
                         : using === 0
-                          ? `Name ideas for ${ideas.length} ${ideas.length === 1 ? "file" : "files"}. Your names stay unless you pick one.`
-                          : `Using ${using} of ${ideas.length} name ideas.`}
+                          ? `${t("orgNameIdeasHint")} ${ideas.length} ${ideas.length === 1 ? t("orgFileOne") : t("orgFileMany")}. ${t("orgNameIdeasStay")}`
+                          : `${t("orgUsingIdeas")} ${using} ${t("orgOf")} ${ideas.length} ${t("orgNameIdeasWord")}`}
                   </span>
                   {ideas.length > 0 && using < ideas.length && (
                     <button
@@ -2191,7 +2606,7 @@ export function FileOrganizerWorkspace() {
                       onClick={() => setAllIdeas(true)}
                       className="px-3 py-1.5 font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-lg cursor-pointer"
                     >
-                      Use all name ideas
+                      {t("orgUseAllIdeas")}
                     </button>
                   )}
                   {using > 0 && (
@@ -2200,18 +2615,18 @@ export function FileOrganizerWorkspace() {
                       onClick={() => setAllIdeas(false)}
                       className="px-3 py-1.5 font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
                     >
-                      Keep all own names
+                      {t("orgKeepAllOwnNames")}
                     </button>
                   )}
                   {showAi && (photoAi.state === "idle" || photoAi.state === "error") && (
                     <button
                       type="button"
                       onClick={() => void getAiPhotoIdeas()}
-                      title="The AI looks at small previews of these photos and suggests names. Free preview: may become a paid feature."
+                      title="The AI looks at small previews of unclear photos and suggests names. Free preview: may become a paid feature."
                       className="inline-flex items-center gap-1 px-3 py-1.5 font-bold text-white bg-violet-600 hover:bg-violet-700 rounded-lg cursor-pointer"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
-                      <span>{photoAi.state === "error" ? "Try Again" : "Get AI Name Ideas"}</span>
+                      <span>{photoAi.state === "error" ? t("orgTryAgain") : t("orgGetAiNameIdeas")}</span>
                     </button>
                   )}
                   {photoAi.state === "working" && <Loader2 className="w-4 h-4 text-violet-600 animate-spin" />}
@@ -2219,7 +2634,7 @@ export function FileOrganizerWorkspace() {
               );
             })()}
 
-            {/* SELECT ALL: one tap picks every file in this view (photos: up to 500 per run) */}
+            {/* SELECT ALL */}
             {(() => {
               const inView = filteredOperations;
               const allOn = inView.length > 0 && inView.every((o) => o.approved);
@@ -2244,11 +2659,11 @@ export function FileOrganizerWorkspace() {
                     className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-700 hover:text-blue-900 cursor-pointer"
                   >
                     <Check className="w-3.5 h-3.5" />
-                    <span>{allOn ? "Clear all" : `Select all (${Math.min(inView.length, photoRun ? PHOTO_BATCH : inView.length)})`}</span>
+                    <span>{allOn ? t("orgClearAll") : `${t("orgSelectAll")} (${Math.min(inView.length, photoRun ? PHOTO_BATCH : inView.length)})`}</span>
                   </button>
                   <span className="text-xs text-slate-500 tabular-nums">
-                    {approvedCount.toLocaleString()} selected
-                    {photoRun ? ` · up to ${PHOTO_BATCH} at a time` : ""}
+                    {approvedCount.toLocaleString()} {t("orgSelected")}
+                    {photoRun ? ` · ${PHOTO_BATCH} ${t("orgUpToPerRun")}` : ""}
                   </span>
                 </div>
               );
@@ -2257,8 +2672,8 @@ export function FileOrganizerWorkspace() {
             {/* Folders (drag and click) or List */}
             <div className="inline-flex p-1 bg-slate-100 rounded-xl" role="tablist" aria-label="How to show your files">
               {([
-                ["folders", "Folders"],
-                ["list", "List"],
+                ["folders", t("orgViewFolders")],
+                ["list", t("orgViewList")],
               ] as const).map(([key, label]) => (
                 <button
                   key={key}
@@ -2281,6 +2696,8 @@ export function FileOrganizerWorkspace() {
                 setOperations={setOperations}
                 maxApproved={photoRun ? PHOTO_BATCH : Infinity}
                 onMessage={setErrorMessage}
+                filesById={filesById}
+                onPreview={setPreviewOp}
               />
             ) : (
             <>
@@ -2295,7 +2712,7 @@ export function FileOrganizerWorkspace() {
                     : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
                 }`}
               >
-                All Folders ({approvedCount})
+                {t("orgAllFolders")} ({approvedCount})
               </button>
               {categoryCounts.map(([folder, count]) => (
                 <button
@@ -2313,23 +2730,25 @@ export function FileOrganizerWorkspace() {
               ))}
             </div>
 
-            {/* Interactive Before -> After Operations Table */}
+            {/* Interactive Before -> After Operations Table (paginated for large folders) */}
             <div className="overflow-x-auto border border-slate-200 rounded-xl">
               <table className="w-full text-left border-collapse text-xs sm:text-sm">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
-                    <th className="py-3 px-4 w-10">Include</th>
-                    <th className="py-3 px-4">Original File</th>
-                    <th className="py-3 px-4 hidden sm:table-cell">New Category Folder</th>
-                    <th className="py-3 px-4 hidden sm:table-cell">New Filename (Editable)</th>
-                    <th className="py-3 px-4 hidden sm:table-cell">Reason</th>
+                    <th className="py-3 px-4 w-10">{t("orgColInclude")}</th>
+                    <th className="py-3 px-4">{t("orgColOriginal")}</th>
+                    <th className="py-3 px-4 hidden sm:table-cell">{t("orgColFolder")}</th>
+                    <th className="py-3 px-4 hidden sm:table-cell">{t("orgColNewName")}</th>
+                    <th className="py-3 px-4 hidden sm:table-cell">{t("orgColReason")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredOperations.map((op) => (
+                  {visibleListOps.map((op) => {
+                    const file = filesById.get(op.fileId);
+                    const isPhoto = !!file && PHOTO_EXTS.has(getFileExtension(op.originalName || op.newFileName));
+                    return (
                     <tr key={op.fileId} className="hover:bg-slate-50/70">
                       <td className="py-1 px-2 sm:py-3 sm:px-4">
-                        {/* The whole box around the tick is tappable (easy with a thumb) */}
                         <label className="flex items-center justify-center min-w-11 min-h-11 cursor-pointer">
                         <input
                           type="checkbox"
@@ -2353,9 +2772,18 @@ export function FileOrganizerWorkspace() {
                         />
                         </label>
                       </td>
-                      <td className="py-3 px-4 font-mono text-xs text-slate-600 sm:max-w-[220px] sm:truncate max-sm:w-full">
-                        <span className="block max-sm:break-all sm:truncate">{op.originalPath}</span>
-                        {/* Phones: the other columns are hidden, so say where it goes right here */}
+                      <td className="py-3 px-4 font-mono text-xs text-slate-600 sm:max-w-[240px] max-sm:w-full">
+                        <div className="flex items-center gap-2 min-w-0">
+                          {isPhoto && file && (
+                            <PhotoThumb
+                              file={file}
+                              name={op.newFileName}
+                              ariaLabel={`${t("fbPreviewPhoto")} ${op.newFileName}`}
+                              onClick={() => setPreviewOp(op)}
+                            />
+                          )}
+                          <span className="block max-sm:break-all sm:truncate min-w-0">{op.originalPath}</span>
+                        </div>
                         <span className="sm:hidden mt-1 block font-sans text-sm text-slate-900 break-all">
                           → {op.targetFolder}/
                         </span>
@@ -2401,33 +2829,37 @@ export function FileOrganizerWorkspace() {
                               ),
                             );
                           }}
-                          className="w-full min-w-[300px] px-2.5 py-1 text-xs font-mono bg-white border border-slate-200 rounded-md text-slate-900 focus:outline-none focus:border-blue-600"
+                          className="w-full min-w-[260px] px-2.5 py-1 text-xs font-mono bg-white border border-slate-200 rounded-md text-slate-900 focus:outline-none focus:border-blue-600"
                         />
                         <NameIdea op={op} setOperations={setOperations} />
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-500 hidden sm:table-cell">
                         {op.tag === "duplicate" && (
-                          <span className="block font-semibold text-amber-700">
-                            Exact copy
-                          </span>
+                          <span className="block font-semibold text-amber-700">{t("orgTagCopy")}</span>
                         )}
                         {op.tag === "similar" && (
-                          <span className="block font-semibold text-amber-700">
-                            Looks alike
-                          </span>
+                          <span className="block font-semibold text-amber-700">{t("orgTagSimilar")}</span>
                         )}
                         {op.tag === "archive" && (
-                          <span className="block font-semibold text-slate-700">
-                            Not changed in 1+ year
-                          </span>
+                          <span className="block font-semibold text-slate-700">{t("orgTagOld")}</span>
                         )}
                         {op.reason}
                       </td>
                     </tr>
-                  ))}
+                  );
+                  })}
                 </tbody>
               </table>
             </div>
+            {filteredOperations.length > visibleListOps.length && (
+              <button
+                type="button"
+                onClick={() => setListLimit((n) => n + LIST_ROWS_STEP)}
+                className="w-full py-2.5 text-xs font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded-xl hover:bg-blue-100 cursor-pointer tabular-nums"
+              >
+                {t("showMore")} ({(filteredOperations.length - visibleListOps.length).toLocaleString()} {t("orgMoreFiles")})
+              </button>
+            )}
             </>
             )}
 
@@ -2440,7 +2872,7 @@ export function FileOrganizerWorkspace() {
                   onClick={() => setStage("questions")}
                   className="text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
                 >
-                  ← Adjust My 5 Answers
+                  {t("orgAdjustAnswers")}
                 </button>
               )}
               <button
@@ -2449,7 +2881,7 @@ export function FileOrganizerWorkspace() {
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>{photoRun ? "Sort Different Photos" : "Start Over With Another Folder"}</span>
+                <span>{photoRun ? t("orgSortDiffPhotos") : t("orgStartOverFolder")}</span>
               </button>
             </div>
           </section>
@@ -2457,14 +2889,15 @@ export function FileOrganizerWorkspace() {
           {/* Room so the pinned Save bar never covers the last folder */}
           <div className="h-20" aria-hidden="true" />
 
-          {/* THE FINISH STEP: always on screen, one big button that says where files will go */}
+          {/* THE FINISH STEP: only rendered when Organizer tab is active so it never covers other views */}
+          {isActive && (
           <div
             className="fixed inset-x-0 bottom-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 shadow-[0_-6px_24px_rgba(15,23,42,0.08)]"
             style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
           >
             {showMoreSave && (
               <div className="max-w-[1200px] mx-auto px-4 sm:px-6 pt-4 pb-1 space-y-3 border-b border-slate-100">
-                <p className="text-sm font-bold text-slate-900">Other ways to save</p>
+                <p className="text-sm font-bold text-slate-900">{t("orgOtherWaysTitle")}</p>
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
@@ -2476,7 +2909,7 @@ export function FileOrganizerWorkspace() {
                     className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-slate-800 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 disabled:opacity-45 cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
-                    <span>{isPhoneApp() ? "Save to my phone" : "Download as one file (ZIP)"}</span>
+                    <span>{isPhoneApp() ? t("orgSaveToPhone") : t("orgDownloadZip")}</span>
                   </button>
                   {rootDirHandle && !photoRun && (
                     <button
@@ -2489,7 +2922,7 @@ export function FileOrganizerWorkspace() {
                       className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-slate-800 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 disabled:opacity-45 cursor-pointer"
                     >
                       <FolderSync className="w-4 h-4" />
-                      <span>Put them inside my folder</span>
+                      <span>{t("orgPutInsideFolder")}</span>
                     </button>
                   )}
                   {!photoRun && !isSmallDevice() && (
@@ -2501,7 +2934,7 @@ export function FileOrganizerWorkspace() {
                       className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold text-slate-800 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 disabled:opacity-45 cursor-pointer"
                     >
                       <Download className="w-4 h-4" />
-                      <span>Get Organize &amp; Undo Files</span>
+                      <span>{t("orgGetScripts")}</span>
                     </button>
                   )}
                 </div>
@@ -2513,10 +2946,7 @@ export function FileOrganizerWorkspace() {
                       onChange={(e) => setRemoveOriginalsOnApply(e.target.checked)}
                       className="mt-0.5 w-4 h-4 rounded border-slate-300 accent-blue-600"
                     />
-                    <span>
-                      When saving inside my folder, also remove the old copies. Off by default.
-                      Each file is checked first, and you can undo everything afterward.
-                    </span>
+                    <span>{t("orgRemoveOriginals")}</span>
                   </label>
                 )}
               </div>
@@ -2530,20 +2960,22 @@ export function FileOrganizerWorkspace() {
                   <>
                     <p className="text-sm font-bold text-slate-900 tabular-nums">
                       {approvedCount === 0
-                        ? "Pick at least one file"
-                        : `${approvedCount.toLocaleString()} ${photoRun ? (approvedCount === 1 ? "photo" : "photos") : approvedCount === 1 ? "file" : "files"} · ${folderCount} ${folderCount === 1 ? "folder" : "folders"}`}
+                        ? t("orgPickOneFile")
+                        : `${approvedCount.toLocaleString()} ${photoRun ? (approvedCount === 1 ? t("orgPhotoOne") : t("orgPhotoMany")) : approvedCount === 1 ? t("orgFileOne") : t("orgFileMany")} · ${folderCount} ${folderCount === 1 ? t("orgFolderOne") : t("orgFolderMany")}`}
                     </p>
                     <p className="text-xs text-slate-500 truncate">
                       {rootDirHandle && !photoRun
                         ? `Saves into a new folder in "${folderLabel}"`
-                        : photoRun && photoSaveRef.current
-                          ? "Saves with your other sorted photos"
-                          : canSaveIntoFolders()
-                            ? "You'll pick where to save"
-                            : isPhoneApp()
-                              ? `Saves to Documents › ${PHONE_SAVE_FOLDER}`
-                              : "Downloads to this device"}
-                      {" · originals stay safe"}
+                        : photoRun && (photoSaveRef.current || phonePhotoRunRef.current)
+                          ? t("orgSaveHintSamePhotos")
+                          : !photoRun && folderBatch && (folderSaveRef.current || phoneFolderRunRef.current)
+                            ? t("orgSaveHintSameFolder")
+                            : canSaveIntoFolders()
+                              ? t("orgSaveHintChoose")
+                              : isPhoneApp()
+                                ? `${t("orgSaveHintPhone")} ${PHONE_SAVE_FOLDER}`
+                                : t("orgSaveHintDownload")}
+                      {" · "}{t("orgOriginalsSafe")}
                     </p>
                   </>
                 )}
@@ -2563,11 +2995,11 @@ export function FileOrganizerWorkspace() {
                   <span className="tabular-nums whitespace-nowrap">
                     {isBuildingZip
                       ? applyProgressCount > 0
-                        ? `Saving... ${applyProgressCount} of ${approvedCount}`
-                        : "Saving..."
+                        ? `${t("saving")} ${applyProgressCount} ${t("orgOf")} ${approvedCount}`
+                        : t("saving")
                       : photoRun
-                        ? `Save ${approvedCount.toLocaleString()} ${approvedCount === 1 ? "Photo" : "Photos"}`
-                        : "Save"}
+                        ? `${t("save")} ${approvedCount.toLocaleString()} ${approvedCount === 1 ? t("orgSavePhotoOne") : t("orgSavePhotoMany")}`
+                        : t("save")}
                   </span>
                 </button>
                 <button
@@ -2576,11 +3008,12 @@ export function FileOrganizerWorkspace() {
                   aria-expanded={showMoreSave}
                   className="shrink-0 text-xs font-bold text-slate-600 hover:text-slate-900 underline underline-offset-2 cursor-pointer"
                 >
-                  {showMoreSave ? "Close" : "More"}
+                  {showMoreSave ? t("close") : t("more")}
                 </button>
               </div>
             </div>
           </div>
+          )}
         </div>
       )}
 
@@ -2588,11 +3021,9 @@ export function FileOrganizerWorkspace() {
       {stage === "applying" && (
         <section className="max-w-2xl mx-auto bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-4">
           <Loader2 className="w-7 h-7 text-emerald-600 animate-spin mx-auto" />
-          <h2 className="text-xl font-bold text-slate-900">
-            Organizing Your Device Folders...
-          </h2>
+          <h2 className="text-xl font-bold text-slate-900">{t("orgApplyingTitle")}</h2>
           <p className="text-sm text-slate-600 tabular-nums">
-            Processed {applyProgressCount} of {approvedCount} files
+            {t("orgProcessed")} {applyProgressCount} {t("orgOf")} {approvedCount} {t("orgFileMany")}
           </p>
         </section>
       )}
@@ -2604,16 +3035,14 @@ export function FileOrganizerWorkspace() {
             <CheckCircle2 className="w-6 h-6" />
           </div>
           <div className="space-y-2">
-            <h2 className="text-2xl font-bold text-slate-900">
-              Saved!
-            </h2>
+            <h2 className="text-2xl font-bold text-slate-900">{t("orgSavedTitle")}</h2>
             <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
               {appliedSummaryMessage}
             </p>
           </div>
           {whereSteps.length > 0 && undoState !== "done" && (
             <div className="text-left bg-blue-50 border border-blue-200 rounded-2xl p-5 space-y-3">
-              <p className="text-base font-bold text-slate-900">Where are my files?</p>
+              <p className="text-base font-bold text-slate-900">{t("orgWhereAreFiles")}</p>
               <ol className="space-y-2.5">
                 {whereSteps.map((step, i) => (
                   <li key={i} className="flex items-start gap-3 text-sm sm:text-base text-slate-800">
@@ -2634,8 +3063,21 @@ export function FileOrganizerWorkspace() {
             >
               <Images className="w-5 h-5" />
               <span className="tabular-nums">
-                Sort Next {Math.min(PHOTO_BATCH, photoQueueRef.current.length)} Photos
-                {photoBatch ? ` (Part ${photoBatch.part + 1} of ${photoBatch.parts})` : ""}
+                {t("orgSortNextPhotos")} {Math.min(PHOTO_BATCH, photoQueueRef.current.length)} {t("orgSavePhotoMany")}
+                {photoBatch ? ` (Part ${photoBatch.part + 1} ${t("orgOf")} ${photoBatch.parts})` : ""}
+              </span>
+            </button>
+          )}
+          {!photoRun && folderQueueRef.current.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void organizeNextFiles()}
+              className="inline-flex items-center justify-center gap-2 w-full sm:w-auto px-8 py-4 text-base font-bold text-white bg-blue-600 rounded-2xl hover:bg-blue-700 cursor-pointer"
+            >
+              <FolderInput className="w-5 h-5" />
+              <span className="tabular-nums">
+                {t("orgOrganizeNextFiles")} {Math.min(MAX_FILES, folderQueueRef.current.length).toLocaleString()} {t("orgFileMany")}
+                {folderBatch ? ` (Part ${folderBatch.part + 1} ${t("orgOf")} ${folderBatch.parts})` : ""}
               </span>
             </button>
           )}
@@ -2652,9 +3094,7 @@ export function FileOrganizerWorkspace() {
                 ) : (
                   <Undo2 className="w-4 h-4" />
                 )}
-                <span>
-                  {undoState === "working" ? "Undoing..." : "Undo Everything"}
-                </span>
+                <span>{undoState === "working" ? t("orgUndoing") : t("orgUndoEverything")}</span>
               </button>
             )}
             <button
@@ -2662,7 +3102,7 @@ export function FileOrganizerWorkspace() {
               onClick={() => setStage("review")}
               className="px-4 py-2.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer"
             >
-              Back to File List
+              {t("orgBackToList")}
             </button>
             <button
               type="button"
@@ -2670,11 +3110,57 @@ export function FileOrganizerWorkspace() {
               className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-blue-600 rounded-xl hover:bg-blue-700 cursor-pointer"
             >
               <Check className="w-4 h-4" />
-              <span>{photoRun ? "Sort Different Photos" : "Organize Another Folder"}</span>
+              <span>{photoRun ? t("orgSortDiffPhotos") : t("orgOrganizeAnother")}</span>
             </button>
           </div>
         </section>
       )}
+
+      {/* Native photo preview lightbox with light-dismiss (closedby="any") + Safari fallback */}
+      <dialog
+        ref={previewDialogRef}
+        {...({ closedby: "any" } as React.DialogHTMLAttributes<HTMLDialogElement>)}
+        aria-label={previewOp ? `${t("fbPreviewPhoto")} ${previewOp.newFileName}` : t("fbPreviewPhoto")}
+        className="photo-preview-dialog m-auto max-w-2xl w-[calc(100%-2rem)] rounded-2xl border border-slate-200 bg-white p-0 shadow-2xl"
+      >
+        {previewOp && (
+          <div className="flex flex-col">
+            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-slate-100">
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-slate-900 truncate font-mono">{previewOp.newFileName}</p>
+                <p className="text-xs text-slate-500 truncate">
+                  {t("fbCurrentFolder")} {previewOp.targetFolder}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => previewDialogRef.current?.close()}
+                aria-label={t("close")}
+                className="shrink-0 inline-flex items-center justify-center p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="bg-slate-950/5 p-3 flex items-center justify-center min-h-[200px]">
+              {previewUrl && previewFile ? (
+                <img
+                  src={previewUrl}
+                  alt={previewOp.newFileName}
+                  className="max-h-[65vh] w-auto rounded-lg object-contain"
+                />
+              ) : (
+                <p className="text-xs text-slate-500">{previewOp.originalPath}</p>
+              )}
+            </div>
+            <div className="px-4 py-3 space-y-2 border-t border-slate-100">
+              <p className="text-xs text-slate-500 break-all">
+                {t("fbOriginalPath")} <span className="font-mono">{previewOp.originalPath}</span>
+              </p>
+              <NameIdea op={previewOp} setOperations={setOperations} />
+            </div>
+          </div>
+        )}
+      </dialog>
     </div>
   );
 }

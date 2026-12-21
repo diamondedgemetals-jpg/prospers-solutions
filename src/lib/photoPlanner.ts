@@ -46,7 +46,7 @@ function stemOf(name: string): string {
 /** Longest piece of the original name we clip into the new one */
 const ORIGINAL_NAME_CLIP = 40;
 
-const lettersOnly = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
+const lettersOnly = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
 /**
  * Photos and videos keep their original camera name inside the new name, so the user can

@@ -38,6 +38,19 @@ export function isSmallDevice(): boolean {
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); // iPad pretending to be a Mac
 }
 
+/** Phone app only: prompt for storage permission on Android 9-10 (never fails on Android 11+ scoped storage). */
+export async function ensurePhoneStoragePermission(): Promise<void> {
+  if (!isPhoneApp()) return;
+  try {
+    const status = await Filesystem.checkPermissions();
+    if (status.publicStorage !== 'granted') {
+      await Filesystem.requestPermissions();
+    }
+  } catch {
+    // Android 11+ writes to Documents without legacy storage permission; keep going
+  }
+}
+
 /** Phone app only: write one file into Documents/Prospers/<path>. Throws if the phone refuses. */
 export async function writeToPhone(path: string, blob: Blob): Promise<void> {
   await Filesystem.writeFile({
@@ -48,12 +61,55 @@ export async function writeToPhone(path: string, blob: Blob): Promise<void> {
   });
 }
 
+/** Phone app only: find an unused folder name inside Documents/Prospers ("Name", "Name (2)", ...). */
+export async function freePhoneRunFolder(wanted: string): Promise<string> {
+  let name = wanted;
+  for (let n = 2; n < 500; n++) {
+    try {
+      await Filesystem.stat({
+        path: `${PHONE_SAVE_FOLDER}/${name}`,
+        directory: Directory.Documents,
+      });
+      name = `${wanted} (${n})`;
+    } catch {
+      return name;
+    }
+  }
+  return `${wanted} (${Date.now()})`;
+}
+
+/** Phone app only: remove one saved run folder inside Documents/Prospers (Undo Everything). */
+export async function deletePhoneRunFolder(runFolder: string): Promise<void> {
+  await Filesystem.rmdir({
+    path: `${PHONE_SAVE_FOLDER}/${runFolder}`,
+    directory: Directory.Documents,
+    recursive: true,
+  });
+}
+
+/** Phone app only: remove specific files written by the latest batch when undoing a reused folder. */
+export async function deletePhoneFiles(paths: string[]): Promise<number> {
+  let problems = 0;
+  for (const rel of paths) {
+    try {
+      await Filesystem.deleteFile({
+        path: `${PHONE_SAVE_FOLDER}/${rel}`,
+        directory: Directory.Documents,
+      });
+    } catch {
+      problems++;
+    }
+  }
+  return problems;
+}
+
 /**
  * Save one file. Returns a plain-English note of where it went on the phone app
  * (e.g. "Documents › Prospers"), or "" for a normal browser download.
  */
 export async function saveFile(blob: Blob, fileName: string): Promise<string> {
   if (isPhoneApp()) {
+    await ensurePhoneStoragePermission();
     try {
       await writeToPhone(fileName, blob);
       return `Documents › ${PHONE_SAVE_FOLDER}`;

@@ -81,15 +81,23 @@ def verify(label, inputs, outputs, left_out=(), expect=None):
     return problems
 
 
+def chrome_kwargs():
+    return {'executable_path': '/usr/bin/google-chrome', 'args': ['--no-sandbox']} if os.path.exists('/usr/bin/google-chrome') else {'args': ['--no-sandbox']}
+
+
 def go_organizer(pg):
     pg.goto(APP)
-    pg.locator('button:visible').filter(has_text=re.compile(r'^(Device File Organizer|Organizer)$')).first.click()
+    if pg.get_by_role('heading', name='Organize your files').count() == 0:
+        pg.locator('button:visible').filter(has_text=re.compile(r'^(Device File Organizer|Organizer)$')).first.click()
     pg.wait_for_timeout(500)
 
 
 def answer_and_organize(pg):
     pg.get_by_role('button', name=re.compile('Next: 5 Questions')).click()
-    pg.get_by_text('I agree to these 5 answers').click()
+    cb = pg.locator('label:has-text("I agree to these 5 answers") input[type=checkbox]')
+    cb.wait_for(timeout=20000)
+    if not cb.is_checked():
+        cb.click()
     pg.get_by_role('button', name='Organize My Files').click()
     pg.get_by_role('button', name=re.compile('^Save$|Save \\d+ Photo')).wait_for(timeout=20000)
 
@@ -178,7 +186,7 @@ def user1(b):
     pg.route('**/api/files/organize', organize)
     pg.route('**/api/files/peek', lambda r: r.fulfill(json={'titles': []}))
     go_organizer(pg)
-    pg.get_by_role('button', name='Upload a Folder').click()
+    pg.get_by_role('button', name='Pick a Folder').click()
     pg.get_by_role('button', name=re.compile('Next: 5 Questions')).wait_for(timeout=20000)
     answer_and_organize(pg)
     shown = board(pg)
@@ -391,7 +399,7 @@ def user4(b):
     pg.on('pageerror', lambda e: print('PAGE ERROR', e))
     pg.add_init_script(opfs_loader(root, 'Pictures'))
     go_organizer(pg)
-    pg.get_by_role('button', name='Upload a Folder').click()
+    pg.get_by_role('button', name='Pick a Folder').click()
     pg.get_by_text('Private Mode:').wait_for(timeout=20000)
     pg.get_by_text('Private Mode:').click()
     answer_and_organize(pg)
@@ -445,6 +453,8 @@ def user5(b):
     print('\n[run 5] summary on screen:', pg.locator('h2 ~ p.text-sm.text-slate-600').first.inner_text())
     lo = pg.locator('section:has(> header h3:text-is("Left Out · not saved")) li span.font-mono').all_inner_texts()
     print('[run 5] Left Out box shows:', lo)
+    if lo:
+        RESULTS['run5-left-out'] = [f'expected empty Left Out (projects stay intact in Projects/), got {lo}']
     # 1) Save Everything -> download
     pg.get_by_role('button', name='More').click()
     with pg.expect_download(timeout=120000) as d:
@@ -452,11 +462,16 @@ def user5(b):
     pg.get_by_text('Where are my files?').wait_for(timeout=120000)
     z = zipfile.ZipFile(io.BytesIO(open(d.value.path(), 'rb').read()))
     outs = [(n, hashlib.sha256(z.read(n)).hexdigest()) for n in z.namelist() if not n.endswith('/')]
-    project = {i['rel'] for i in inputs if i['rel'].startswith('my-app/') and not is_junk(i['rel'])}
-    note = 'software project' in pg.locator('section p.text-sm.text-slate-600').first.inner_text() if False else None
-    verify('Run 5a - every kind of file, Other ways > Download as one file (ZIP)', inputs, outs, left_out=project,
-           expect=lambda rel, out: (None if screen_says(shown, out.rsplit('/', 1)[-1], out.rsplit('/', 1)[0] if '/' in out else '') is None
-                                    else 'screen showed something else'))
+    def expect5(rel, out):
+        folder, name = out.rsplit('/', 1) if '/' in out else ('', out)
+        if screen_says(shown, name, folder) is not None:
+            return 'screen showed something else'
+        if rel.startswith('my-app/'):
+            expected_folder = 'Projects/' + rel.rsplit('/', 1)[0]
+            if folder != expected_folder:
+                return f'project file should be in "{expected_folder}", got "{folder}"'
+        return None
+    verify('Run 5a - every kind of file, Other ways > Download as one file (ZIP)', inputs, outs, left_out=(), expect=expect5)
     # 2) The double-click Organize + Undo files, run for real on a copy of the folder
     pg.get_by_role('button', name='Back to File List').click()
     pg.get_by_role('button', name='More').click()
@@ -474,10 +489,9 @@ def user5(b):
     run = [t for t in tree if t[0].startswith(OURS)]
     run_folder = run[0][0].split('/')[0] if run else '?'
     stayed = [t[0] for t in tree if not t[0].startswith(OURS)]
-    verify('Run 5b - double-click Organize file, moved for real on disk', inputs, [(p.split('/', 1)[1], h) for p, h in run], left_out=project)
+    verify('Run 5b - double-click Organize file, moved for real on disk', inputs, [(p.split('/', 1)[1], h) for p, h in run], left_out=(), expect=expect5)
     print('[run 5] left in old places (should only be system/hidden files):', stayed)
-    if [x for x in stayed if not is_junk(x) and x not in project]: RESULTS['run5-organize-left'] = ['files not moved']
-    if not project <= set(stayed): RESULTS['run5-project'] = ['project files were moved']
+    if [x for x in stayed if not is_junk(x)]: RESULTS['run5-organize-left'] = ['files not moved']
     r2 = subprocess.run(['sh', 'Undo-Organize.sh'], cwd=disk, capture_output=True, text=True)
     print('[run 5] Undo file said:', r2.stdout.strip().splitlines()[-1] if r2.stdout.strip() else r2.stderr[:300])
     back = sorted((i['rel'], i['sha']) for i in inventory(disk) if not i['rel'].endswith('.sh'))
@@ -494,7 +508,7 @@ def user5(b):
 if __name__ == '__main__':
     which = sys.argv[1:] or ['1', '2', '3', '4', '5']
     with sync_playwright() as p:
-        b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+        b = p.chromium.launch(**chrome_kwargs())
         for n in which:
             try:
                 {'1': user1, '2': user2, '3': user3, '4': user4, '5': user5}[n](b)
@@ -503,3 +517,5 @@ if __name__ == '__main__':
                 RESULTS[f'user{n}'] = ['run crashed']
         b.close()
     print('\nSUMMARY:', {k: ('ok' if not v else f'{len(v)} problems') for k, v in RESULTS.items()})
+    if any(RESULTS.values()):
+        sys.exit(1)

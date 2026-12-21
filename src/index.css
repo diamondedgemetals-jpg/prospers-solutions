@@ -16,16 +16,49 @@
   }
 }
 
-/* Dashboard writing is bold everywhere (Paul's request, Nov 30 2026). Headings stay the
-   biggest text, so the order of importance still reads clearly. Placeholder hints stay
-   lighter so they don't look like something the user already typed. */
-.app-bold,
-.app-bold *:not(svg):not(svg *) {
-  font-weight: 700 !important;
+/* Crisp, easy-to-read typography: medium body text with bold headings, labels, and buttons
+   so hierarchy stays clear without drowning out hints or filenames. */
+.app-readable {
+  font-weight: 500;
 }
-.app-bold input::placeholder,
-.app-bold textarea::placeholder {
-  font-weight: 500 !important;
+.app-readable h1,
+.app-readable h2,
+.app-readable h3,
+.app-readable strong,
+.app-readable button,
+.app-readable summary {
+  font-weight: 700;
+}
+.app-readable input::placeholder,
+.app-readable textarea::placeholder {
+  font-weight: 400;
+}
+
+/* Preserve File Organizer DOM & session state across tab switches without layout/paint cost */
+.spa-view-inactive {
+  content-visibility: hidden;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  pointer-events: none;
+}
+@supports not (content-visibility: hidden) {
+  .spa-view-inactive {
+    display: none;
+  }
+}
+
+/* Off-screen folder cards defer layout/paint work on big 2,000-5,000 file folders */
+.folder-card-deferred {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 220px;
+}
+
+/* Native photo preview modal backdrop */
+dialog.photo-preview-dialog::backdrop {
+  background-color: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(3px);
 }
 
 /* Phones and tablets: text boxes use 16px text, so iPhone Safari doesn't zoom in when you tap them */

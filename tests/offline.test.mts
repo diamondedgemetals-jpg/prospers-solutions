@@ -26,8 +26,8 @@ assert.equal(tidyStem('Invoice (3)'), 'Invoice');
 assert.equal(tidyStem('Clean Name'), 'Clean Name');
 
 // answers: buttons and typed words
-assert.deepEqual(choicesFromAnswers(OFFLINE_QUESTIONS.map((q) => q.suggestedOptions[0])), { groupBy: 'kind', tidyNames: true, datePrefix: false, oldFilesAside: true, installersAside: true });
-assert.deepEqual(choicesFromAnswers(OFFLINE_QUESTIONS.map((q) => q.suggestedOptions.at(-1))), { groupBy: 'kindYearMonth', tidyNames: false, datePrefix: true, oldFilesAside: false, installersAside: false });
+assert.deepEqual(choicesFromAnswers(OFFLINE_QUESTIONS.map((q) => q.suggestedOptions[0])), { groupBy: 'kind', tidyNames: true, datePrefix: false, oldFilesAside: true, installersAside: true, subfolderMode: 'regroup' });
+assert.deepEqual(choicesFromAnswers(OFFLINE_QUESTIONS.map((q) => q.suggestedOptions.at(-1))), { groupBy: 'kindYearMonth', tidyNames: false, datePrefix: true, oldFilesAside: false, installersAside: false, subfolderMode: 'regroup' });
 assert.equal(choicesFromAnswers(['by year please']).groupBy, 'year');
 assert.equal(choicesFromAnswers([undefined, "don't rename anything"]).tidyNames, false);
 
@@ -84,3 +84,35 @@ const sam = plan2([{ id: '1', name: '20261130_110447.jpg', relativePath: '202611
   lastModified: '2026-11-30T21:00:00', takenDate: '2026-11-30T11:04:47' }], { groupBy: 'kind', tidyNames: true, datePrefix: true, oldFilesAside: true, installersAside: true });
 assert.equal(sam.operations[0].newFileName, 'Photo 2026-11-30 (20261130_110447).jpg');
 console.log('SAMSUNG/ANDROID NAME TESTS PASSED');
+
+// v1.7: subfolder preservation, localized questions, and Unicode clear names
+const subAssessEn = offlineAssessment(files as any, 'en', true);
+assert.equal(subAssessEn.questions.length, 5);
+assert.match(subAssessEn.questions[4].question, /subfolders/i);
+assert.ok(subAssessEn.questions[4].suggestedOptions.some((o) => /re-?group/i.test(o)));
+assert.ok(subAssessEn.questions[4].suggestedOptions.some((o) => /keep my existing subfolders/i.test(o)));
+
+const subAssessFr = offlineAssessment(files as any, 'fr', false);
+assert.equal(subAssessFr.questions.length, 5);
+assert.match(subAssessFr.questions[0].question, /regrouper/i);
+assert.match(subAssessFr.overviewSummary, /fichiers/i);
+
+const insideChoices = choicesFromAnswers([undefined, undefined, undefined, undefined, 'Keep my existing subfolders and tidy inside each one']);
+assert.equal(insideChoices.subfolderMode, 'inside');
+const nestedFiles = [
+  f('n1', 'Receipt.pdf', '2025-05-10T10:00:00Z', { relativePath: 'Work/Receipt.pdf' }),
+  f('n2', 'IMG_9001.jpg', '2025-05-11T10:00:00Z', { relativePath: 'Vacation/IMG_9001.jpg' }),
+  f('n3', 'setup.exe', '2025-05-11T10:00:00Z', { relativePath: 'Work/setup.exe' }),
+];
+const pathMap = new Map(nestedFiles.map((nf) => [nf.id, nf.relativePath]));
+const insidePlan = offlinePlan(nestedFiles, { ...insideChoices, groupBy: 'kind', oldFilesAside: false, installersAside: true }, pathMap);
+const insideById = Object.fromEntries(insidePlan.operations.map((o) => [o.fileId, o]));
+assert.equal(insideById.n1.targetFolder, 'Work/Documents');
+assert.equal(insideById.n2.targetFolder, 'Vacation/Photos');
+assert.equal(insideById.n3.targetFolder, 'Work/Installers');
+
+for (const n of ['Café menu – été.pdf', 'Facture électricité.pdf', 'रिपोर्ट 2026.pdf', 'Recibo luz marzo.pdf']) {
+  assert.ok(!isCryptic(n), `Unicode clear name should not be cryptic: ${n}`);
+}
+console.log('V1.7 SUBFOLDER/I18N/UNICODE OFFLINE TESTS PASSED');
+
