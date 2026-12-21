@@ -91,4 +91,6 @@ assert.equal(keepOriginalPhotoName('Report.pdf', 'scan_01.pdf'), 'Report.pdf', '
 assert.equal(keepOriginalPhotoName('Video 2024-01-01.mp4', 'VID_20240101_120000.mp4'), 'Video 2024-01-01 (VID_20240101_120000).mp4');
 const longName = keepOriginalPhotoName('Photo.jpg', 'A'.repeat(80) + '.jpg');
 assert.equal(longName, `Photo (${'A'.repeat(40)}).jpg`, 'long originals are clipped to 40 characters');
+assert.equal(keepOriginalPhotoName('2024-07-04 - Vacances été.jpg', 'Vacances_été.jpg'), '2024-07-04 - Vacances été.jpg');
+assert.equal(keepOriginalPhotoName('2024-07-04 - परिवार फोटो.jpg', 'परिवार_फोटो.jpg'), '2024-07-04 - परिवार फोटो.jpg');
 console.log('ORIGINAL NAME TESTS PASSED');

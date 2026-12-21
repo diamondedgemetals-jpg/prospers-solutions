@@ -3,8 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { saveFile } from './lib/saveFile';
-import { apiFetch, readJson } from './lib/api';
+import { saveFile, isPhoneApp } from './lib/saveFile';
+import { apiFetch, pingServer, readJson } from './lib/api';
+import { LANGUAGES, useI18n } from './lib/i18n';
+import { App as CapApp } from '@capacitor/app';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -13,6 +15,7 @@ import {
   Download,
   ExternalLink,
   FolderOpen,
+  Globe,
   Plus,
   Printer,
   RotateCcw,
@@ -48,39 +51,6 @@ const DEFAULT_PREFS: WorkspacePreferences = {
   customInstructions: '',
 };
 
-interface StarterPrompt {
-  category: string;
-  title: string;
-  prompt: string;
-}
-
-const STARTER_PROMPTS: StarterPrompt[] = [
-  {
-    category: 'Vendor & Product Due Diligence',
-    title: 'Compare suppliers, warranties, and recall history',
-    prompt:
-      'Compare the top commercial solar panel manufacturers in North America by official efficiency ratings, warranty terms, and documented safety recalls.',
-  },
-  {
-    category: 'Compliance & Regulations',
-    title: 'Verify current federal & industry rules',
-    prompt:
-      'What are the current US federal labeling, testing, and safety compliance requirements for importing food-contact stainless steel containers?',
-  },
-  {
-    category: 'Market & Pricing Benchmarks',
-    title: 'Analyze commodity drivers and pricing trends',
-    prompt:
-      'Research current North American industrial copper and aluminum recycling price benchmarks, primary demand drivers, and supply chain bottlenecks.',
-  },
-  {
-    category: 'Operational ROI Brief',
-    title: 'Evaluate total cost of ownership with real data',
-    prompt:
-      'Evaluate the documented 5-year total cost of ownership, maintenance schedules, and payload trade-offs of electric vs. diesel light-duty delivery vans.',
-  },
-];
-
 function getDomainFromUri(uri: string): string {
   try {
     return new URL(uri).hostname.replace(/^www\./, '');
@@ -89,9 +59,9 @@ function getDomainFromUri(uri: string): string {
   }
 }
 
-function formatReadableDate(iso: string): string {
+function formatReadableDate(iso: string, locale: string): string {
   try {
-    return new Intl.DateTimeFormat('en-US', {
+    return new Intl.DateTimeFormat(locale, {
       month: 'short',
       day: 'numeric',
       year: 'numeric',
@@ -104,12 +74,51 @@ function formatReadableDate(iso: string): string {
 }
 
 export default function App() {
-  const [activeView, setActiveView] = useState<ActiveView>('research');
+  const { lang, setLang, t } = useI18n();
+  const [activeView, setActiveView] = useState<ActiveView>('organizer');
+  const [langMenuOpen, setLangMenuOpen] = useState<boolean>(false);
+  const langMenuRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLElement>(null);
+  const viewHistoryRef = useRef<ActiveView[]>([]);
+  const activeViewRef = useRef<ActiveView>('organizer');
+  activeViewRef.current = activeView;
+
+  const navigate = (next: ActiveView, push = true) => {
+    if (next === activeViewRef.current) return;
+    if (push) viewHistoryRef.current.push(activeViewRef.current);
+    setActiveView(next);
+    setLangMenuOpen(false);
+  };
+
+  // Gently wake Render in the background (skipped in Private Mode / offline)
+  useEffect(() => {
+    pingServer();
+  }, []);
+
+  // Close language menu on outside click or Escape
+  useEffect(() => {
+    if (!langMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (langMenuRef.current && !langMenuRef.current.contains(e.target as Node)) {
+        setLangMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLangMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [langMenuOpen]);
+
   // Every page opens at the top
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [activeView]);
+
   // Remember how tall the top bar is, so bars that stick to the top sit just under it
   useEffect(() => {
     const el = headerRef.current;
@@ -120,17 +129,51 @@ export default function App() {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
   useEffect(() => {
     const open = (e: Event) => {
       const view = (e as CustomEvent<string>).detail as ActiveView;
       if (view) {
-        setActiveView(view);
+        navigate(view);
         window.scrollTo(0, 0);
       }
     };
     window.addEventListener('prospers:open', open);
     return () => window.removeEventListener('prospers:open', open);
   }, []);
+
+  // Android hardware / gesture Back button: step back through modal/steps/views instead of quitting
+  useEffect(() => {
+    if (!isPhoneApp()) return;
+    let handle: { remove: () => Promise<void> } | null = null;
+    void CapApp.addListener('backButton', () => {
+      if (langMenuRef.current && langMenuOpen) {
+        setLangMenuOpen(false);
+        return;
+      }
+      if (activeViewRef.current === 'organizer') {
+        const ev = new CustomEvent('prospers:back', { cancelable: true });
+        window.dispatchEvent(ev);
+        if (ev.defaultPrevented) return;
+      }
+      const prev = viewHistoryRef.current.pop();
+      if (prev) {
+        setActiveView(prev);
+        return;
+      }
+      if (activeViewRef.current !== 'organizer') {
+        setActiveView('organizer');
+        return;
+      }
+      void CapApp.exitApp();
+    }).then((h) => {
+      handle = h;
+    });
+    return () => {
+      void handle?.remove();
+    };
+  }, [langMenuOpen]);
+
   const [organizerResetKey, setOrganizerResetKey] = useState<number>(0);
 
   // Workspace preferences
@@ -162,7 +205,6 @@ export default function App() {
   // Current task inputs
   const [topic, setTopic] = useState<string>('');
   const [context, setContext] = useState<string>('');
-  const [showContextField, setShowContextField] = useState<boolean>(false);
   const [workflowMode, setWorkflowMode] = useState<'instant' | 'guided'>(prefs.defaultMode);
   const [depth, setDepth] = useState<'concise' | 'detailed'>(prefs.defaultDepth);
 
@@ -196,6 +238,16 @@ export default function App() {
   const [copiedReport, setCopiedReport] = useState<boolean>(false);
 
   const topicInputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const starterPrompts = useMemo(
+    () => [
+      { category: t('resEx1Cat'), title: t('resEx1Title'), prompt: t('resEx1Prompt') },
+      { category: t('resEx2Cat'), title: t('resEx2Title'), prompt: t('resEx2Prompt') },
+      { category: t('resEx3Cat'), title: t('resEx3Title'), prompt: t('resEx3Prompt') },
+      { category: t('resEx4Cat'), title: t('resEx4Title'), prompt: t('resEx4Prompt') },
+    ],
+    [lang],
+  );
 
   useEffect(() => {
     try {
@@ -233,12 +285,11 @@ export default function App() {
       setOrganizerResetKey((k) => k + 1);
       return;
     }
-    setActiveView('research');
+    navigate('research');
     setStage('idle');
     setErrorMessage('');
     setTopic('');
     setContext('');
-    setShowContextField(false);
     setReportTitle('');
     setWelcomeMessage('');
     setPermissionPrompt('');
@@ -310,6 +361,7 @@ export default function App() {
           depth: selectedDepth,
           customInstructions: prefs.customInstructions,
           stream: true,
+          language: lang,
         }),
       });
 
@@ -441,6 +493,7 @@ export default function App() {
           topic: chosenTopic,
           context: context.trim(),
           customInstructions: prefs.customInstructions,
+          language: lang,
         }),
       });
 
@@ -521,6 +574,7 @@ export default function App() {
           previousReport: combinedPriorContext,
           followUpQuestion: trimmed,
           customInstructions: prefs.customInstructions,
+          language: lang,
         }),
       });
 
@@ -577,7 +631,7 @@ export default function App() {
   const buildPlainExportText = () => {
     const lines: string[] = [
       `# ${reportTitle || topic}`,
-      `Prepared by Prospers Solutions · ${completedAt ? formatReadableDate(completedAt) : ''}`,
+      `Prepared by Prospers Solutions · ${completedAt ? formatReadableDate(completedAt, lang) : ''}`,
       '',
       `Original Request: ${topic}`,
       '',
@@ -670,13 +724,13 @@ export default function App() {
   const enabledQuestionCount = subQuestions.filter((q) => q.enabled).length;
 
   return (
-    <div className="app-bold min-h-screen flex flex-col bg-slate-50 text-slate-900">
-      {/* Strict 3-Zone Top Bar Contract (hidden when printing PDF) */}
-      <header ref={headerRef} className="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 sm:px-6 py-3 sm:py-3.5 print:hidden">
-        <div className="max-w-[1200px] mx-auto flex items-center justify-between gap-8">
+    <div className="app-readable min-h-screen flex flex-col bg-slate-50 text-slate-900">
+      {/* Compact Top Bar (hidden when printing PDF) */}
+      <header ref={headerRef} className="sticky top-0 z-20 bg-white border-b border-slate-200 px-3 sm:px-6 py-2.5 sm:py-3.5 print:hidden">
+        <div className="max-w-[1200px] mx-auto flex items-center justify-between gap-2 sm:gap-6">
           <button
             type="button"
-            onClick={() => setActiveView('research')}
+            onClick={() => navigate('organizer')}
             className="inline-flex items-center gap-2 text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <img
@@ -685,86 +739,130 @@ export default function App() {
               aria-hidden="true"
               width={32}
               height={32}
-              className="w-8 h-8 rounded-lg shadow-sm"
+              className="w-8 h-8 rounded-lg shadow-sm shrink-0"
             />
-            Prospers Solutions
+            <span className="sm:hidden">Prospers</span>
+            <span className="hidden sm:inline">{t('appName')}</span>
           </button>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
             <button
               type="button"
-              onClick={() => setActiveView('research')}
-              className={`hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeView === 'research' ? 'text-slate-900 font-semibold' : ''
-              }`}
-            >
-              Web Research
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveView('organizer')}
+              onClick={() => navigate('organizer')}
               className={`hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 activeView === 'organizer' ? 'text-slate-900 font-semibold' : ''
               }`}
             >
-              File Organizer
+              {t('navOrganizer')}
             </button>
             <button
               type="button"
-              onClick={() => setActiveView('history')}
+              onClick={() => navigate('research')}
+              className={`hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeView === 'research' ? 'text-slate-900 font-semibold' : ''
+              }`}
+            >
+              {t('navResearch')}
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('history')}
               className={`hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
                 activeView === 'history' ? 'text-slate-900 font-semibold' : ''
               }`}
             >
-              Saved Reports ({savedReports.length})
+              {t('navSaved')} ({savedReports.length})
             </button>
             <button
               type="button"
-              onClick={() => setActiveView('how-it-works')}
+              onClick={() => navigate('how-it-works')}
               className={`hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 activeView === 'how-it-works' ? 'text-slate-900 font-semibold' : ''
               }`}
             >
-              Help
+              {t('navHelp')}
             </button>
             <button
               type="button"
-              onClick={() => setActiveView('preferences')}
+              onClick={() => navigate('preferences')}
               className={`hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 activeView === 'preferences' ? 'text-slate-900 font-semibold' : ''
               }`}
             >
-              Preferences
+              {t('navPrefs')}
             </button>
           </nav>
 
-          <div className="flex items-center shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* One-tap 4-language switcher */}
+            <div ref={langMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setLangMenuOpen((v) => !v)}
+                aria-haspopup="menu"
+                aria-expanded={langMenuOpen}
+                aria-label={t('language')}
+                className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Globe className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+                <span>{lang.toUpperCase()}</span>
+              </button>
+              {langMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label={t('language')}
+                  className="absolute right-0 mt-1.5 w-36 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-40"
+                >
+                  {LANGUAGES.map((opt) => (
+                    <button
+                      key={opt.code}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={lang === opt.code}
+                      onClick={() => {
+                        setLang(opt.code);
+                        setLangMenuOpen(false);
+                      }}
+                      className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left text-xs cursor-pointer ${
+                        lang === opt.code
+                          ? 'bg-blue-50 text-blue-700 font-bold'
+                          : 'text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                      <span className="text-[10px] text-slate-400 font-mono">{opt.short}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={resetForNewTask}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{activeView === 'organizer' ? 'Start New' : 'New Task'}</span>
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{activeView === 'organizer' ? t('startNew') : t('newTask')}</span>
             </button>
           </div>
         </div>
 
-        {/* Phones: five big buttons with an icon and a short name (everything fits, nothing cut off) */}
-        <nav aria-label="Main" className="grid md:hidden grid-cols-5 gap-1 pt-1.5 mt-2 border-t border-slate-100">
+        {/* Phones: five compact buttons with icon and short name */}
+        <nav aria-label={t('mainNavLabel')} className="grid md:hidden grid-cols-5 gap-1 pt-1.5 mt-2 border-t border-slate-100">
           {(
             [
-              ['research', 'Research', Search],
-              ['organizer', 'Organizer', FolderOpen],
-              ['history', `Saved (${savedReports.length})`, Bookmark],
-              ['how-it-works', 'Help', CircleHelp],
-              ['preferences', 'Settings', Settings],
+              ['organizer', t('navOrganizerShort'), FolderOpen],
+              ['research', t('navResearchShort'), Search],
+              ['history', `${t('navSavedShort')} (${savedReports.length})`, Bookmark],
+              ['how-it-works', t('navHelp'), CircleHelp],
+              ['preferences', t('navPrefsShort'), Settings],
             ] as const
           ).map(([view, label, Icon]) => (
             <button
               key={view}
               type="button"
-              onClick={() => setActiveView(view)}
+              onClick={() => navigate(view)}
               aria-current={activeView === view ? 'page' : undefined}
               className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg text-[10px] font-bold tabular-nums cursor-pointer ${
                 activeView === view ? 'bg-blue-50 text-blue-700' : 'text-slate-600 active:bg-slate-100'
@@ -777,46 +875,23 @@ export default function App() {
         </nav>
       </header>
 
-      <main className="flex-1 max-w-[1200px] w-full mx-auto px-4 sm:px-6 py-6 sm:py-10">
-        {/* Quick Workspace Switcher on Main Views */}
-        {(activeView === 'research' || activeView === 'organizer') && (
-          <div className="hidden md:flex justify-center mb-8 print:hidden">
-            <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
-              <button
-                type="button"
-                onClick={() => setActiveView('research')}
-                className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeView === 'research'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Search className="w-4 h-4" />
-                <span>Deep Web Research</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveView('organizer')}
-                className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeView === 'organizer'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <FolderOpen className="w-4 h-4" />
-                <span>Device File Organizer</span>
-              </button>
-            </div>
-          </div>
-        )}
+      <main className="flex-1 max-w-[1200px] w-full mx-auto px-4 sm:px-6 py-5 sm:py-9">
+        {/* VIEW 1 (DEFAULT): DEVICE FILE ORGANIZER — kept mounted so Help/Terms never wipe progress */}
+        <div
+          className={activeView === 'organizer' ? '' : 'spa-view-inactive'}
+          aria-hidden={activeView !== 'organizer'}
+          inert={activeView !== 'organizer'}
+        >
+          <FileOrganizerWorkspace key={organizerResetKey} isActive={activeView === 'organizer'} />
+        </div>
 
-        {/* VIEW 1: PRIMARY RESEARCH WORKSPACE */}
+        {/* VIEW 2: STREAMLINED ONE-TAP WEB RESEARCH */}
         {activeView === 'research' && (
-          <div className="space-y-8">
+          <div className="space-y-6">
             {errorMessage && (
               <div
                 role="alert"
-                className="max-w-3xl mx-auto p-4 bg-red-50 border border-red-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm text-red-900 print:hidden"
+                className="max-w-xl mx-auto p-4 bg-red-50 border border-red-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm text-red-900 print:hidden"
               >
                 <span>{errorMessage}</span>
                 <div className="flex items-center gap-2 shrink-0">
@@ -840,7 +915,7 @@ export default function App() {
                       }}
                       className="px-3.5 py-1.5 text-xs font-semibold text-white bg-red-700 rounded-lg hover:bg-red-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      Retry Now
+                      {t('retryNow')}
                     </button>
                   )}
                   <button
@@ -848,7 +923,7 @@ export default function App() {
                     onClick={() => setErrorMessage('')}
                     className="px-3.5 py-1.5 text-xs font-semibold bg-white border border-red-300 rounded-lg hover:bg-red-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    Dismiss
+                    {t('dismiss')}
                   </button>
                 </div>
               </div>
@@ -856,171 +931,136 @@ export default function App() {
 
             {/* STAGE: IDLE */}
             {stage === 'idle' && (
-              <div className="space-y-10">
-                <section className="max-w-3xl mx-auto text-center space-y-3">
-                  <div className="flex items-center justify-center gap-2 text-xs text-slate-500">
-                    <span>Multi-Step Web Verification</span>
-                    <span aria-hidden="true">·</span>
-                    <span>Primary Source Citations</span>
-                    <span aria-hidden="true">·</span>
-                    <span>Clear Actionable Advice</span>
-                  </div>
-                  <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 text-balance">
-                    What can we research and verify for you today?
+              <div className="max-w-xl mx-auto space-y-5">
+                <section className="text-center space-y-1.5 pt-1">
+                  <p className="text-xs text-slate-500">{t('resEyebrow')}</p>
+                  <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 text-balance">
+                    {t('resTitle')}
                   </h1>
-                  <p className="text-base text-slate-600 max-w-2xl mx-auto leading-relaxed">
-                    Type any question, decision, or topic in plain English. Prospers Solutions
-                    breaks it into focused sub-questions, checks authoritative sources in real time,
-                    and compiles a clear report with verified links.
+                  <p className="text-sm text-slate-600 leading-relaxed">
+                    {t('resSubtitle')}
                   </p>
                 </section>
 
-                {/* Main Drop-in Input Box */}
-                <section className="max-w-3xl mx-auto bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-4">
-                  <div>
-                    <label htmlFor="research-topic-input" className="sr-only">
-                      Research question or task
-                    </label>
-                    <textarea
-                      ref={topicInputRef}
-                      id="research-topic-input"
-                      rows={4}
-                      value={topic}
-                      onChange={(e) => setTopic(e.target.value)}
-                      onKeyDown={(e) => {
-                        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                          e.preventDefault();
-                          handleStartResearch();
-                        }
-                      }}
-                      placeholder="Example: Compare the warranty coverage, safety certifications, and real-world operating costs of..."
-                      className="w-full p-3.5 text-base bg-slate-50/60 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors resize-y"
-                    />
-                  </div>
+                {/* One-tap Question Box */}
+                <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
+                  <label htmlFor="research-topic-input" className="sr-only">
+                    {t('resTitle')}
+                  </label>
+                  <textarea
+                    ref={topicInputRef}
+                    id="research-topic-input"
+                    rows={3}
+                    value={topic}
+                    onChange={(e) => setTopic(e.target.value)}
+                    onKeyDown={(e) => {
+                      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                        e.preventDefault();
+                        handleStartResearch();
+                      }
+                    }}
+                    placeholder={t('resPlaceholder')}
+                    className="w-full p-3 text-sm bg-slate-50/70 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors resize-y"
+                  />
 
-                  {showContextField ? (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <label
-                          htmlFor="extra-context-input"
-                          className="text-xs font-semibold text-slate-700"
-                        >
-                          Optional Details (Region, budget, industry, or specific requirements)
+                  <button
+                    type="button"
+                    onClick={() => handleStartResearch()}
+                    disabled={!topic.trim()}
+                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-bold text-white bg-blue-600 rounded-xl hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  >
+                    <Search className="w-4 h-4" aria-hidden="true" />
+                    <span>{t('resSearchBtn')}</span>
+                  </button>
+
+                  {/* Extra toggles tucked under Options */}
+                  <details className="pt-1 text-sm">
+                    <summary className="cursor-pointer text-xs font-bold text-slate-600 hover:text-slate-900">
+                      {t('options')}
+                    </summary>
+                    <div className="pt-3 space-y-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                          <button
+                            type="button"
+                            onClick={() => setWorkflowMode('instant')}
+                            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                              workflowMode === 'instant'
+                                ? 'bg-white text-slate-900 shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {t('resModeInstant')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setWorkflowMode('guided')}
+                            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                              workflowMode === 'guided'
+                                ? 'bg-white text-slate-900 shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {t('resModeGuided')}
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                          <button
+                            type="button"
+                            onClick={() => setDepth('detailed')}
+                            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                              depth === 'detailed'
+                                ? 'bg-white text-slate-900 shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {t('resDepthDetailed')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDepth('concise')}
+                            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                              depth === 'concise'
+                                ? 'bg-white text-slate-900 shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {t('resDepthConcise')}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label htmlFor="extra-context-input" className="text-xs font-semibold text-slate-700 block">
+                          {t('resExtraContextLabel')}
                         </label>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setContext('');
-                            setShowContextField(false);
-                          }}
-                          className="text-xs text-slate-500 hover:text-slate-800 cursor-pointer"
-                        >
-                          Remove
-                        </button>
-                      </div>
-                      <input
-                        id="extra-context-input"
-                        type="text"
-                        value={context}
-                        onChange={(e) => setContext(e.target.value)}
-                        placeholder="e.g., Focus on US regulations for a small distributor in Ohio"
-                        className="w-full px-3.5 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                      />
-                    </div>
-                  ) : (
-                    <div>
-                      <button
-                        type="button"
-                        onClick={() => setShowContextField(true)}
-                        className="text-xs font-medium text-slate-600 hover:text-slate-900 underline underline-offset-4 cursor-pointer"
-                      >
-                        + Add specific region, industry, or budget details (optional)
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="flex flex-wrap items-center gap-3">
-                      <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-                        <button
-                          type="button"
-                          onClick={() => setWorkflowMode('instant')}
-                          className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                            workflowMode === 'instant'
-                              ? 'bg-white text-slate-900 shadow-xs'
-                              : 'text-slate-600 hover:text-slate-900'
-                          }`}
-                        >
-                          Instant Report
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setWorkflowMode('guided')}
-                          className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                            workflowMode === 'guided'
-                              ? 'bg-white text-slate-900 shadow-xs'
-                              : 'text-slate-600 hover:text-slate-900'
-                          }`}
-                        >
-                          Review Steps First
-                        </button>
-                      </div>
-
-                      <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-                        <button
-                          type="button"
-                          onClick={() => setDepth('detailed')}
-                          className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                            depth === 'detailed'
-                              ? 'bg-white text-slate-900 shadow-xs'
-                              : 'text-slate-600 hover:text-slate-900'
-                          }`}
-                        >
-                          Detailed
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDepth('concise')}
-                          className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                            depth === 'concise'
-                              ? 'bg-white text-slate-900 shadow-xs'
-                              : 'text-slate-600 hover:text-slate-900'
-                          }`}
-                        >
-                          Quick Brief
-                        </button>
+                        <input
+                          id="extra-context-input"
+                          type="text"
+                          value={context}
+                          onChange={(e) => setContext(e.target.value)}
+                          placeholder={t('resExtraContextPlaceholder')}
+                          className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-blue-600"
+                        />
                       </div>
                     </div>
-
-                    <button
-                      type="button"
-                      onClick={() => handleStartResearch()}
-                      disabled={!topic.trim()}
-                      className="inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-semibold text-white bg-blue-600 rounded-xl hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <span>Start Research</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </button>
-                  </div>
+                  </details>
                 </section>
 
-                {/* One-Click Starter Examples */}
-                <section className="max-w-3xl mx-auto space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-xs font-semibold text-slate-500">
-                      Or try a one-click example
-                    </h2>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                    {STARTER_PROMPTS.map((item) => (
+                {/* One-tap everyday examples */}
+                <section className="space-y-2.5">
+                  <h2 className="text-xs font-semibold text-slate-500">{t('resExamplesTitle')}</h2>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {starterPrompts.map((item) => (
                       <button
                         key={item.title}
                         type="button"
                         onClick={() => handleStartResearch(item.prompt)}
-                        className="text-left p-4 bg-white border border-slate-200 rounded-xl hover:border-blue-400 hover:bg-blue-50/20 transition-colors space-y-1.5 cursor-pointer group"
+                        className="text-left p-3.5 bg-white border border-slate-200 rounded-xl hover:border-blue-400 hover:bg-blue-50/20 transition-colors space-y-1 cursor-pointer group"
                       >
-                        <div className="text-xs text-slate-500">{item.category}</div>
-                        <div className="text-sm font-semibold text-slate-900 group-hover:text-blue-700 transition-colors">
+                        <div className="text-[11px] text-slate-500">{item.category}</div>
+                        <div className="text-sm font-bold text-slate-900 group-hover:text-blue-700 transition-colors">
                           {item.title}
                         </div>
                         <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
@@ -1037,10 +1077,8 @@ export default function App() {
             {stage === 'planning' && (
               <section className="max-w-3xl mx-auto bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6">
                 <div className="space-y-2">
-                  <div className="text-xs font-medium text-blue-700">Step 1 of 2 · Planning</div>
-                  <h2 className="text-xl font-bold text-slate-900">
-                    Breaking your question into focused research steps...
-                  </h2>
+                  <div className="text-xs font-medium text-blue-700">{t('resPlanningStep')}</div>
+                  <h2 className="text-xl font-bold text-slate-900">{t('resPlanningTitle')}</h2>
                   <p className="text-sm text-slate-600">{topic}</p>
                 </div>
                 <div className="space-y-3 pt-2">
@@ -1055,13 +1093,9 @@ export default function App() {
             {stage === 'awaiting-approval' && (
               <section className="max-w-3xl mx-auto bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6">
                 <div className="space-y-2 pb-5 border-b border-slate-200">
-                  <div className="flex items-center gap-2 text-xs text-slate-500">
-                    <span>Step 1 Complete</span>
-                    <span aria-hidden="true">·</span>
-                    <span>Ready for Your Approval</span>
-                  </div>
+                  <div className="text-xs text-slate-500">{t('resApprovalReady')}</div>
                   <h2 className="text-xl sm:text-2xl font-bold text-slate-900">
-                    {reportTitle || 'Proposed Research Plan'}
+                    {reportTitle || t('resApprovalTitle')}
                   </h2>
                   {welcomeMessage && (
                     <p className="text-sm sm:text-base text-slate-700 leading-relaxed">
@@ -1072,11 +1106,9 @@ export default function App() {
 
                 <div className="space-y-3">
                   <div className="flex items-center justify-between text-xs text-slate-500">
-                    <span className="font-semibold text-slate-800">
-                      Planned Sub-Questions to Verify
-                    </span>
+                    <span className="font-semibold text-slate-800">{t('resPlannedQuestions')}</span>
                     <span className="tabular-nums">
-                      {enabledQuestionCount} of {subQuestions.length} selected
+                      {enabledQuestionCount} {t('orgOf')} {subQuestions.length} {t('resSelectedSuffix')}
                     </span>
                   </div>
 
@@ -1123,7 +1155,7 @@ export default function App() {
                           handleAddSubQuestion();
                         }
                       }}
-                      placeholder="Want us to check another specific angle? Add it here..."
+                      placeholder={t('resAddAnglePlaceholder')}
                       className="flex-1 px-3.5 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600"
                     />
                     <button
@@ -1132,21 +1164,21 @@ export default function App() {
                       disabled={!newSubQuestionText.trim()}
                       className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      Add Step
+                      {t('resAddStep')}
                     </button>
                   </div>
                 </div>
 
                 <div className="space-y-2 pt-2">
                   <label htmlFor="approval-note" className="text-xs font-semibold text-slate-700">
-                    Optional Note Before Continuing
+                    {t('resNoteBefore')}
                   </label>
                   <input
                     id="approval-note"
                     type="text"
                     value={clientNote}
                     onChange={(e) => setClientNote(e.target.value)}
-                    placeholder="Any extra instructions before we search primary sources?"
+                    placeholder={t('resNotePlaceholder')}
                     className="w-full px-3.5 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600"
                   />
                 </div>
@@ -1159,7 +1191,7 @@ export default function App() {
                       onClick={resetForNewTask}
                       className="px-4 py-2.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      Edit Question
+                      {t('resEditQuestion')}
                     </button>
                     <button
                       type="button"
@@ -1176,7 +1208,7 @@ export default function App() {
                       disabled={enabledQuestionCount === 0}
                       className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-600 rounded-xl hover:bg-blue-700 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      <span>Approve &amp; Build Report</span>
+                      <span>{t('resApproveBtn')}</span>
                       <ArrowRight className="w-4 h-4" />
                     </button>
                   </div>
@@ -1203,15 +1235,15 @@ export default function App() {
                 <div className="lg:col-span-8 space-y-6">
                   <div className="bg-white border border-slate-200 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 print:hidden">
                     <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums">
-                      <span>Verified Report</span>
+                      <span>{t('resVerifiedReport')}</span>
                       {completedAt && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span>{formatReadableDate(completedAt)}</span>
+                          <span>{formatReadableDate(completedAt, lang)}</span>
                         </>
                       )}
                       <span aria-hidden="true">·</span>
-                      <span>{sources.length} web sources</span>
+                      <span>{sources.length} {t('resWebSources')}</span>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -1225,7 +1257,7 @@ export default function App() {
                         ) : (
                           <Copy className="w-3.5 h-3.5" />
                         )}
-                        <span>{copiedReport ? 'Copied' : 'Copy Report'}</span>
+                        <span>{copiedReport ? t('resCopied') : t('resCopyReport')}</span>
                       </button>
                       <button
                         type="button"
@@ -1233,7 +1265,7 @@ export default function App() {
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" />
-                        <span>Download</span>
+                        <span>{t('resDownload')}</span>
                       </button>
                       <button
                         type="button"
@@ -1241,21 +1273,19 @@ export default function App() {
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-900 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <Printer className="w-3.5 h-3.5" />
-                        <span>Print / Save PDF</span>
+                        <span>{t('resPrintPdf')}</span>
                       </button>
                     </div>
                   </div>
 
                   <article className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-10 print:border-none print:p-0 space-y-6">
                     <header className="pb-6 border-b border-slate-200 space-y-2">
-                      <div className="text-xs text-slate-500">
-                        Prospers Solutions Research Brief
-                      </div>
+                      <div className="text-xs text-slate-500">{t('resBriefLabel')}</div>
                       <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 text-balance">
                         {reportTitle || topic}
                       </h1>
                       <p className="text-sm text-slate-600">
-                        <strong className="font-semibold text-slate-800">Client Request:</strong>{' '}
+                        <strong className="font-semibold text-slate-800">{t('resRequestLabel')}</strong>{' '}
                         {topic}
                       </p>
                     </header>
@@ -1264,16 +1294,14 @@ export default function App() {
 
                     {followUps.length > 0 && (
                       <div className="pt-6 border-t border-slate-200 space-y-6">
-                        <h2 className="text-lg font-bold text-slate-900">
-                          Follow-Up Verification &amp; Additional Details
-                        </h2>
+                        <h2 className="text-lg font-bold text-slate-900">{t('resFollowUpHeading')}</h2>
                         {followUps.map((entry) => (
                           <div
                             key={entry.id}
                             className="pt-4 first:pt-0 border-t first:border-t-0 border-slate-100 space-y-3"
                           >
                             <div className="text-sm font-semibold text-blue-800">
-                              Follow-Up Question: {entry.question}
+                              {t('resFollowUpQ')} {entry.question}
                             </div>
                             <MarkdownReport content={entry.answerMarkdown} />
                           </div>
@@ -1287,15 +1315,10 @@ export default function App() {
                     className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-3 print:hidden"
                   >
                     <div>
-                      <label
-                        htmlFor="followup-input"
-                        className="text-sm font-semibold text-slate-900"
-                      >
-                        Have additional details or a follow-up question?
+                      <label htmlFor="followup-input" className="text-sm font-semibold text-slate-900">
+                        {t('resFollowUpLabel')}
                       </label>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        Reply to the closing question above or ask us to dig deeper into any finding.
-                      </p>
+                      <p className="text-xs text-slate-500 mt-0.5">{t('resFollowUpHint')}</p>
                     </div>
                     <div className="flex flex-col sm:flex-row gap-3">
                       <input
@@ -1304,7 +1327,7 @@ export default function App() {
                         value={followUpInput}
                         onChange={(e) => setFollowUpInput(e.target.value)}
                         disabled={isSendingFollowUp}
-                        placeholder="e.g., Focus specifically on suppliers that ship to Texas within 2 weeks..."
+                        placeholder={t('resFollowUpPlaceholder')}
                         className="flex-1 px-4 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-blue-600"
                       />
                       <button
@@ -1312,7 +1335,7 @@ export default function App() {
                         disabled={!followUpInput.trim() || isSendingFollowUp}
                         className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-blue-600 rounded-xl hover:bg-blue-700 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        <span>{isSendingFollowUp ? 'Verifying...' : 'Ask Follow-Up'}</span>
+                        <span>{isSendingFollowUp ? t('resVerifying') : t('resFollowUpBtn')}</span>
                         <ArrowRight className="w-3.5 h-3.5" />
                       </button>
                     </div>
@@ -1322,18 +1345,14 @@ export default function App() {
                 <aside className="lg:col-span-4 space-y-6 print:mt-8">
                   <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
                     <div className="flex items-center justify-between">
-                      <h2 className="text-sm font-semibold text-slate-900">
-                        Verified Web Sources
-                      </h2>
+                      <h2 className="text-sm font-semibold text-slate-900">{t('resSourcesTitle')}</h2>
                       <span className="text-xs font-mono tabular-nums text-slate-500">
-                        {sources.length} links
+                        {sources.length} {t('resLinksWord')}
                       </span>
                     </div>
 
                     {sources.length === 0 ? (
-                      <p className="text-xs text-slate-500 leading-relaxed">
-                        Inline citations are embedded directly within the report sections.
-                      </p>
+                      <p className="text-xs text-slate-500 leading-relaxed">{t('resInlineNote')}</p>
                     ) : (
                       <div className="divide-y divide-slate-100 max-h-[420px] overflow-y-auto pr-1">
                         {sources.map((src, idx) => (
@@ -1364,9 +1383,7 @@ export default function App() {
 
                   {subQuestions.filter((q) => q.enabled).length > 0 && (
                     <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-3 print:hidden">
-                      <h2 className="text-sm font-semibold text-slate-900">
-                        Questions Investigated
-                      </h2>
+                      <h2 className="text-sm font-semibold text-slate-900">{t('resQuestionsChecked')}</h2>
                       <ol className="space-y-2.5 text-xs text-slate-600 leading-relaxed">
                         {subQuestions
                           .filter((q) => q.enabled)
@@ -1387,29 +1404,23 @@ export default function App() {
           </div>
         )}
 
-        {/* VIEW 2: DEVICE FILE & FOLDER ORGANIZER */}
-        {activeView === 'organizer' && <FileOrganizerWorkspace key={organizerResetKey} />}
-
         {/* VIEW 3: SAVED REPORTS LIBRARY */}
         {activeView === 'history' && (
-          <section className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-slate-200">
+          <section className="max-w-3xl mx-auto space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-slate-200">
               <div className="space-y-1">
-                <h1 className="text-2xl font-bold tracking-tight text-slate-900">Saved Reports</h1>
-                <p className="text-sm text-slate-600">
-                  Every completed research brief is saved automatically in your browser for instant
-                  access.
-                </p>
+                <h1 className="text-2xl font-bold tracking-tight text-slate-900">{t('savedTitle')}</h1>
+                <p className="text-sm text-slate-600">{t('savedSubtitle')}</p>
               </div>
 
               {savedReports.length > 0 && (
-                <div className="relative w-full sm:w-72">
+                <div className="relative w-full sm:w-64">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="search"
                     value={historySearch}
                     onChange={(e) => setHistorySearch(e.target.value)}
-                    placeholder="Filter saved reports..."
+                    placeholder={t('savedFilterPlaceholder')}
                     className="w-full pl-9 pr-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600"
                   />
                 </div>
@@ -1417,35 +1428,32 @@ export default function App() {
             </div>
 
             {savedReports.length === 0 ? (
-              <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-4 max-w-xl mx-auto">
-                <h2 className="text-base font-semibold text-slate-900">No saved reports yet</h2>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  Once you run your first research request, the full report and all verified source
-                  links will appear right here.
-                </p>
+              <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-3 max-w-md mx-auto">
+                <h2 className="text-base font-bold text-slate-900">{t('savedEmptyTitle')}</h2>
+                <p className="text-sm text-slate-600 leading-relaxed">{t('savedEmptyDesc')}</p>
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveView('research');
+                    navigate('research');
                     resetForNewTask();
                   }}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-blue-600 rounded-xl hover:bg-blue-700 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-blue-600 rounded-xl hover:bg-blue-700 transition-colors cursor-pointer"
                 >
-                  <span>Start Your First Research Task</span>
+                  <span>{t('savedStartFirst')}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
             ) : filteredReports.length === 0 ? (
               <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-2">
                 <p className="text-sm font-medium text-slate-800">
-                  No saved reports match &ldquo;{historySearch}&rdquo;
+                  {t('savedNoMatch')} &ldquo;{historySearch}&rdquo;
                 </p>
                 <button
                   type="button"
                   onClick={() => setHistorySearch('')}
                   className="text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
                 >
-                  Clear search filter
+                  {t('savedClearFilter')}
                 </button>
               </div>
             ) : (
@@ -1453,20 +1461,20 @@ export default function App() {
                 {filteredReports.map((item) => (
                   <div
                     key={item.id}
-                    className="p-5 hover:bg-slate-50/70 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    className="p-4 sm:p-5 hover:bg-slate-50/70 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
                     <div className="space-y-1 min-w-0 flex-1">
-                      <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums">
-                        <span>{formatReadableDate(item.createdAt)}</span>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 tabular-nums">
+                        <span>{formatReadableDate(item.createdAt, lang)}</span>
                         <span aria-hidden="true">·</span>
-                        <span>{item.sources.length} sources</span>
+                        <span>{item.sources.length} {t('savedSources')}</span>
                         <span aria-hidden="true">·</span>
-                        <span>{item.depth === 'concise' ? 'Quick Brief' : 'Detailed Report'}</span>
+                        <span>{item.depth === 'concise' ? t('savedQuick') : t('savedDetailed')}</span>
                       </div>
                       <button
                         type="button"
                         onClick={() => openSavedReport(item)}
-                        className="text-left text-base font-semibold text-slate-900 hover:text-blue-700 transition-colors block truncate w-full cursor-pointer"
+                        className="text-left text-base font-bold text-slate-900 hover:text-blue-700 transition-colors block truncate w-full cursor-pointer"
                       >
                         {item.title}
                       </button>
@@ -1479,12 +1487,12 @@ export default function App() {
                         onClick={() => openSavedReport(item)}
                         className="px-3.5 py-1.5 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        Open Report
+                        {t('savedOpen')}
                       </button>
                       <button
                         type="button"
                         onClick={() => deleteSavedReport(item.id)}
-                        aria-label={`Delete report ${item.title}`}
+                        aria-label={`${t('delete')} ${item.title}`}
                         className="p-2 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -1498,30 +1506,30 @@ export default function App() {
         )}
 
         {/* VIEW 4: HELP */}
-        {activeView === 'how-it-works' && <HelpPage go={(v) => { setActiveView(v); window.scrollTo(0, 0); }} />}
+        {activeView === 'how-it-works' && (
+          <HelpPage go={(v) => { navigate(v); window.scrollTo(0, 0); }} />
+        )}
 
         {/* TERMS AND CONDITIONS */}
-        {activeView === 'terms' && <TermsPage go={(v) => { setActiveView(v); window.scrollTo(0, 0); }} />}
+        {activeView === 'terms' && (
+          <TermsPage go={(v) => { navigate(v); window.scrollTo(0, 0); }} />
+        )}
 
         {/* VIEW 5: WORKSPACE PREFERENCES */}
         {activeView === 'preferences' && (
-          <section className="max-w-2xl mx-auto space-y-6">
-            <div className="space-y-1 pb-5 border-b border-slate-200">
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-                Workspace Preferences
-              </h1>
-              <p className="text-sm text-slate-600">
-                Tailor default report behavior and standing business context for this browser.
-              </p>
+          <section className="max-w-xl mx-auto space-y-5">
+            <div className="space-y-1 pb-4 border-b border-slate-200">
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900">{t('prefsTitle')}</h1>
+              <p className="text-sm text-slate-600">{t('prefsSubtitle')}</p>
             </div>
 
             <form
               onSubmit={handleSavePreferences}
-              className="bg-white border border-slate-200 rounded-2xl p-6 space-y-6"
+              className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5"
             >
               <div className="space-y-2">
                 <span className="text-xs font-semibold text-slate-800 block">
-                  Default Research Workflow
+                  {t('prefsDefaultFlow')}
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <button
@@ -1533,10 +1541,8 @@ export default function App() {
                         : 'border-slate-200 hover:bg-slate-50'
                     }`}
                   >
-                    <div className="text-sm font-semibold text-slate-900">Instant Report</div>
-                    <div className="text-xs text-slate-600 mt-0.5">
-                      One click from question to full cited report.
-                    </div>
+                    <div className="text-sm font-bold text-slate-900">{t('resModeInstant')}</div>
+                    <div className="text-xs text-slate-600 mt-0.5">{t('prefsInstantDesc')}</div>
                   </button>
                   <button
                     type="button"
@@ -1547,17 +1553,15 @@ export default function App() {
                         : 'border-slate-200 hover:bg-slate-50'
                     }`}
                   >
-                    <div className="text-sm font-semibold text-slate-900">Review Steps First</div>
-                    <div className="text-xs text-slate-600 mt-0.5">
-                      Pause to approve or edit sub-questions before searching.
-                    </div>
+                    <div className="text-sm font-bold text-slate-900">{t('resModeGuided')}</div>
+                    <div className="text-xs text-slate-600 mt-0.5">{t('prefsGuidedDesc')}</div>
                   </button>
                 </div>
               </div>
 
               <div className="space-y-2">
                 <span className="text-xs font-semibold text-slate-800 block">
-                  Default Report Length
+                  {t('prefsDefaultLength')}
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <button
@@ -1569,10 +1573,8 @@ export default function App() {
                         : 'border-slate-200 hover:bg-slate-50'
                     }`}
                   >
-                    <div className="text-sm font-semibold text-slate-900">Detailed Report</div>
-                    <div className="text-xs text-slate-600 mt-0.5">
-                      Comprehensive findings, comparisons, and full evidence breakdown.
-                    </div>
+                    <div className="text-sm font-bold text-slate-900">{t('savedDetailed')}</div>
+                    <div className="text-xs text-slate-600 mt-0.5">{t('prefsDetailedDesc')}</div>
                   </button>
                   <button
                     type="button"
@@ -1583,10 +1585,8 @@ export default function App() {
                         : 'border-slate-200 hover:bg-slate-50'
                     }`}
                   >
-                    <div className="text-sm font-semibold text-slate-900">Quick Brief</div>
-                    <div className="text-xs text-slate-600 mt-0.5">
-                      Short, bulleted executive summary for rapid reading.
-                    </div>
+                    <div className="text-sm font-bold text-slate-900">{t('resDepthConcise')}</div>
+                    <div className="text-xs text-slate-600 mt-0.5">{t('prefsConciseDesc')}</div>
                   </button>
                 </div>
               </div>
@@ -1596,19 +1596,17 @@ export default function App() {
                   htmlFor="standing-instructions"
                   className="text-xs font-semibold text-slate-800 block"
                 >
-                  Standing Business Context or Industry Focus (Optional)
+                  {t('prefsStandingLabel')}
                 </label>
                 <textarea
                   id="standing-instructions"
-                  rows={4}
+                  rows={3}
                   value={prefs.customInstructions}
                   onChange={(e) => setPrefs((p) => ({ ...p, customInstructions: e.target.value }))}
-                  placeholder="Example: Our clients operate in North American metals & industrial supply. Always highlight ASTM/ISO standards, lead times, and US regulatory compliance where relevant."
-                  className="w-full p-3.5 text-sm bg-white border border-slate-300 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 resize-y"
+                  placeholder={t('prefsStandingPlaceholder')}
+                  className="w-full p-3 text-sm bg-white border border-slate-300 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 resize-y"
                 />
-                <p className="text-xs text-slate-500">
-                  Automatically applied to every research report without needing to re-type it.
-                </p>
+                <p className="text-xs text-slate-500">{t('prefsStandingHint')}</p>
               </div>
 
               <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-4">
@@ -1618,15 +1616,15 @@ export default function App() {
                   className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset to Defaults</span>
+                  <span>{t('prefsReset')}</span>
                 </button>
 
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-blue-600 rounded-xl hover:bg-blue-700 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-blue-600 rounded-xl hover:bg-blue-700 transition-colors cursor-pointer"
                 >
                   {prefsSavedToast ? <Check className="w-3.5 h-3.5" /> : null}
-                  <span>{prefsSavedToast ? 'Preferences Saved' : 'Save Preferences'}</span>
+                  <span>{prefsSavedToast ? t('prefsSaved') : t('prefsSave')}</span>
                 </button>
               </div>
             </form>
@@ -1634,40 +1632,40 @@ export default function App() {
         )}
       </main>
 
-      <footer className="border-t border-slate-200 bg-white px-6 py-4 mt-auto print:hidden">
+      <footer className="border-t border-slate-200 bg-white px-4 sm:px-6 py-4 mt-auto print:hidden">
         <div className="max-w-[1200px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
-          <span>© Prospers Solutions. Name and logo are trademarks of their owner.</span>
-          <div className="flex items-center gap-4">
+          <span>{t('footerCopyright')}</span>
+          <div className="flex flex-wrap items-center justify-center gap-4">
             <button
               type="button"
-              onClick={() => setActiveView('organizer')}
+              onClick={() => navigate('organizer')}
               className="hover:text-slate-900 transition-colors cursor-pointer"
             >
-              File Organizer
+              {t('navOrganizer')}
             </button>
             <span aria-hidden="true">·</span>
             <button
               type="button"
-              onClick={() => setActiveView('how-it-works')}
+              onClick={() => navigate('how-it-works')}
               className="hover:text-slate-900 transition-colors cursor-pointer"
             >
-              Help
+              {t('navHelp')}
             </button>
             <span aria-hidden="true">·</span>
             <button
               type="button"
-              onClick={() => setActiveView('terms')}
+              onClick={() => navigate('terms')}
               className="hover:text-slate-900 transition-colors cursor-pointer"
             >
-              Terms
+              {t('footerTerms')}
             </button>
             <span aria-hidden="true">·</span>
             <button
               type="button"
-              onClick={() => setActiveView('history')}
+              onClick={() => navigate('history')}
               className="hover:text-slate-900 transition-colors cursor-pointer tabular-nums"
             >
-              Saved Reports ({savedReports.length})
+              {t('navSaved')} ({savedReports.length})
             </button>
           </div>
         </div>

@@ -134,20 +134,33 @@ function extractGroundingSources(response: unknown): GroundingSource[] {
   return sources;
 }
 
+type SupportedLang = 'en' | 'fr' | 'es' | 'hi';
+
+const LANGUAGE_NAMES: Record<Exclude<SupportedLang, 'en'>, string> = {
+  fr: 'French (français)',
+  es: 'Spanish (español)',
+  hi: 'Hindi (हिन्दी)',
+};
+
+function languageDirective(lang?: string): string {
+  if (lang === 'fr' || lang === 'es' || lang === 'hi') {
+    return `\n\nLanguage Requirement (CRITICAL): Write all user-facing text (titles, greetings, summaries, reports, questions, clickable answer options, reasons, and descriptions) in clear, natural, everyday ${LANGUAGE_NAMES[lang]}. Keep JSON keys exactly in English and never translate file extensions (e.g. .pdf, .jpg) or original filenames.`;
+  }
+  return '';
+}
+
 function formatApiError(err: unknown): { status: number; message: string } {
   const raw = err instanceof Error ? err.message : String(err);
   if (raw.includes('PERMISSION_DENIED') || raw.includes('API_KEY_INVALID') || raw.includes('403')) {
     return {
-      status: 403,
-      message:
-        'The service could not authenticate with the Gemini API. Please check your API key in the Settings > Secrets panel.',
+      status: 503,
+      message: 'The AI service is temporarily unavailable. Please try again in a moment.',
     };
   }
   if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
     return {
       status: 429,
-      message:
-        'Free-tier rate limit temporarily reached. Please wait ~30 seconds and try again, or select a billing-enabled API key in Settings > Secrets to increase your quota.',
+      message: 'The AI is busy right now. Please wait about 30 seconds and try again.',
     };
   }
   return {
@@ -197,7 +210,7 @@ function sanitizeFileNamePreservingExt(proposedName: string, originalName: strin
 }
 
 // Simple per-visitor limit so nobody can drain the Gemini key. No extra packages needed.
-const AI_REQUESTS_PER_WINDOW = Number(process.env.AI_REQUESTS_PER_10_MIN) || 30;
+const AI_REQUESTS_PER_WINDOW = Number(process.env.AI_REQUESTS_PER_10_MIN) || 90;
 const WINDOW_MS = 10 * 60 * 1000;
 const hitsByVisitor = new Map<string, number[]>();
 
@@ -239,7 +252,7 @@ async function startServer() {
   const app = express();
   // Render (and most hosts) sit behind one proxy: trust it so req.ip is the real visitor
   app.set('trust proxy', 1);
-  // 8 MB: room for up to 60 small photo previews (about 2.4 MB) on top of the file list
+  // 8 MB: room for photo previews on top of the file list
   app.use(express.json({ limit: '8mb' }));
 
   // Let the phone app (Capacitor) and any sites listed in ALLOWED_ORIGINS call the API.
@@ -270,15 +283,21 @@ async function startServer() {
     next();
   });
 
+  // Unthrottled wake-up ping so opening the app can gently wake a sleeping Render instance
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ ok: true, version: '1.7' });
+  });
+
   app.use('/api', aiRateLimit);
 
   // 1. RESEARCH PLAN ENDPOINT
   app.post('/api/research/plan', async (req: Request, res: Response) => {
     try {
-      const { topic, context, customInstructions } = req.body as {
+      const { topic, context, customInstructions, language } = req.body as {
         topic?: string;
         context?: string;
         customInstructions?: string;
+        language?: string;
       };
 
       if (!topic || !topic.trim()) {
@@ -287,9 +306,10 @@ async function startServer() {
       }
 
       const ai = getAiClient();
-      const systemInstruction = customInstructions?.trim()
+      const baseInstruction = customInstructions?.trim()
         ? `${BASE_PROSPERS_SYSTEM_PROMPT}\n\nAdditional Workspace Preferences:\n${customInstructions.trim()}`
         : BASE_PROSPERS_SYSTEM_PROMPT;
+      const systemInstruction = `${baseInstruction}${languageDirective(language)}`;
 
       const userPrompt = `Client Request: "${topic.trim()}"${
         context?.trim() ? `\nAdditional Client Context: "${context.trim()}"` : ''
@@ -369,6 +389,7 @@ Break this request into 3 to 5 clear, concrete sub-questions for a non-technical
       depth,
       customInstructions,
       stream: wantStream,
+      language,
     } = req.body as {
       topic?: string;
       context?: string;
@@ -377,6 +398,7 @@ Break this request into 3 to 5 clear, concrete sub-questions for a non-technical
       depth?: 'concise' | 'detailed';
       customInstructions?: string;
       stream?: boolean;
+      language?: string;
     };
 
     if (!topic || !topic.trim()) {
@@ -410,7 +432,7 @@ Break this request into 3 to 5 clear, concrete sub-questions for a non-technical
 
     const systemInstruction = `${BASE_PROSPERS_SYSTEM_PROMPT}\n\nReport Formatting Instructions:\n- Write in clear, polished Markdown suitable for non-technical clients (no code jargon).\n- ${depthGuidance}${
       customInstructions?.trim() ? `\n- Workspace Preferences: ${customInstructions.trim()}` : ''
-    }${markerInstructions}`;
+    }${markerInstructions}${languageDirective(language)}`;
 
     const prompt = `The client has granted permission to proceed with the research task.
 
@@ -597,11 +619,12 @@ Please run targeted web searches across authoritative primary sources and compil
   // 3. RESEARCH FOLLOW-UP ENDPOINT
   app.post('/api/research/followup', async (req: Request, res: Response) => {
     try {
-      const { topic, previousReport, followUpQuestion, customInstructions } = req.body as {
+      const { topic, previousReport, followUpQuestion, customInstructions, language } = req.body as {
         topic?: string;
         previousReport?: string;
         followUpQuestion?: string;
         customInstructions?: string;
+        language?: string;
       };
 
       if (!followUpQuestion || !followUpQuestion.trim()) {
@@ -610,9 +633,10 @@ Please run targeted web searches across authoritative primary sources and compil
       }
 
       const ai = getAiClient();
-      const systemInstruction = customInstructions?.trim()
+      const baseInstruction = customInstructions?.trim()
         ? `${BASE_PROSPERS_SYSTEM_PROMPT}\n\nAdditional Workspace Preferences:\n${customInstructions.trim()}`
         : BASE_PROSPERS_SYSTEM_PROMPT;
+      const systemInstruction = `${baseInstruction}${languageDirective(language)}`;
 
       const prompt = `Original Research Topic: ${topic ?? 'Client Research Task'}
 
@@ -653,7 +677,7 @@ Conduct targeted web verification on this new detail or follow-up question using
   // 4. FILE ORGANIZER — STEP 1: INITIAL ASSESSMENT + 5 CLARIFYING QUESTIONS
   app.post('/api/files/assess', async (req: Request, res: Response) => {
     try {
-      const { command, files } = req.body as {
+      const { command, files, subfolderSummary, totalFileCount, hasSubfolders, language } = req.body as {
         command?: string;
         files?: Array<{
           id: string;
@@ -668,6 +692,10 @@ Conduct targeted web verification on this new detail or follow-up question using
           takenDate?: string;
           dateSource?: string;
         }>;
+        subfolderSummary?: Array<{ folder: string; count: number; topTypes: string[] }>;
+        totalFileCount?: number;
+        hasSubfolders?: boolean;
+        language?: string;
       };
 
       if (!files || files.length === 0) {
@@ -688,23 +716,31 @@ Conduct targeted web verification on this new detail or follow-up question using
       }));
       const oldCount = files.filter((f) => f.isOld).length;
       const copyCount = files.filter((f) => f.duplicateOfPath).length;
+      const totalCount = typeof totalFileCount === 'number' && totalFileCount >= files.length ? totalFileCount : files.length;
+      const folderMap = Array.isArray(subfolderSummary) ? subfolderSummary.slice(0, 200) : [];
+      const subfolderSection = folderMap.length > 0
+        ? `\nFull Subfolder Map (up to 200 subfolders across all ${totalCount} files):\n${JSON.stringify(folderMap, null, 2)}\n`
+        : '';
+      const subfolderQuestionRule = hasSubfolders
+        ? `\nIMPORTANT: Because the selected folder already contains subfolders, ONE of your 5 questions MUST ask how to handle existing subfolders, with clickable options that include: "Re-group everything into clean folders & subfolders" and "Keep my existing subfolders and tidy inside each one" (written in the requested language).`
+        : '';
 
       const prompt = `You are Prospers Solutions File Organizer, an intelligent, friendly assistant helping a non-technical user organize files and folders from their device into clean categories of similar items and clear filenames.
 
 User Command / Goal:
 "${command?.trim() || 'Organize my files into logical categories of similar items and clean up messy filenames.'}"
 
-Total Files Scanned: ${files.length}
-Exact copies found on the user's device (byte-for-byte identical): ${copyCount}
-Files not changed in over 12 months: ${oldCount}
-(Exact copies will automatically be set aside in a "Review Duplicates" folder; mention them in plain words if there are any.)
-Scanned File Inventory (up to 160 representative entries):
+Total Files Scanned: ${totalCount}
+Exact copies found in sample (byte-for-byte identical): ${copyCount}
+Files not changed in over 12 months in sample: ${oldCount}
+(Exact copies will automatically be set aside in a "Review Duplicates" folder; mention them in plain words if there are any.)${subfolderSection}
+Representative File Sample (up to 160 entries across all subfolders):
 ${JSON.stringify(sampleFiles, null, 2)}
 
 Perform your First Assessment now:
-1. Summarize what kinds of files and clutter patterns you found in plain, friendly English.
+1. Summarize what kinds of files, subfolders, and clutter patterns you found in plain, friendly language.
 2. Propose logical category folders that group similar files together cleanly.
-3. Formulate EXACTLY 5 concise, helpful clarifying questions for the user before you begin sorting their files (for example: how they want dates/years grouped, what style of name ideas they like, whether to separate old archives, how to group specific similar file types you noticed, and whether they want name ideas for messy camera/download names). Files are never renamed automatically: any new name is only a suggestion the user can choose to use. Provide 2 to 4 short suggested clickable answer options for each question.`;
+3. Formulate EXACTLY 5 concise, helpful clarifying questions for the user before you begin sorting their files (for example: how they want dates/years grouped, what style of name ideas they like, whether to separate old archives, how to group specific similar file types you noticed, and whether they want name ideas for messy camera/download names). Files are never renamed automatically: any new name is only a suggestion the user can choose to use. Provide 2 to 4 short suggested clickable answer options for each question.${subfolderQuestionRule}${languageDirective(language)}`;
 
       const response = await generateWithRetryAndFallback(
         ai,
@@ -845,7 +881,7 @@ Perform your First Assessment now:
   // 5. FILE ORGANIZER — STEP 2: GENERATE COMPLETE ORGANIZATION & RENAME BLUEPRINT
   app.post('/api/files/organize', async (req: Request, res: Response) => {
     try {
-      const { command, files, proposedCategories, answers } = req.body as {
+      const { command, files, proposedCategories, answers, existingFolders, language } = req.body as {
         command?: string;
         files?: Array<{
           id: string;
@@ -861,6 +897,8 @@ Perform your First Assessment now:
         }>;
         proposedCategories?: Array<{ name: string; description: string }>;
         answers?: Array<{ question: string; answer: string }>;
+        existingFolders?: string[];
+        language?: string;
       };
 
       if (!files || files.length === 0) {
@@ -870,6 +908,7 @@ Perform your First Assessment now:
 
       const ai = getAiClient();
       const CHUNK_SIZE = 100;
+      const PREVIEW_CHUNK_SIZE = 20;
       const PARALLEL_BATCHES = 3;
       type PlannedOp = {
         fileId: string;
@@ -881,13 +920,21 @@ Perform your First Assessment now:
       };
       const allOperations: PlannedOp[] = [];
       const categoryDescriptions = new Map<string, string>();
+      const canonicalFolderMap = new Map<string, string>();
+      const registerCanonicalFolder = (folder: string): string => {
+        const safe = sanitizeFolderPath(folder);
+        const key = safe.toLowerCase().replace(/\s+/g, ' ');
+        const existing = canonicalFolderMap.get(key);
+        if (existing) return existing;
+        canonicalFolderMap.set(key, safe);
+        return safe;
+      };
+      for (const f of Array.isArray(existingFolders) ? existingFolders.slice(0, 200) : []) {
+        if (typeof f === 'string' && f.trim()) registerCanonicalFolder(f);
+      }
+
       let overallSummary = '';
       let batchesWithoutAi = 0;
-
-      const batches: Array<typeof files> = [];
-      for (let offset = 0; offset < files.length; offset += CHUNK_SIZE) {
-        batches.push(files.slice(offset, offset + CHUNK_SIZE));
-      }
 
       // Only well-formed, small previews are passed on (max 60 per request, 300 KB each)
       let previewsLeft = 60;
@@ -904,6 +951,23 @@ Perform your First Assessment now:
         if (p) previews.set(f.id, p);
       }
 
+      // Split batches: at most 20 preview images per Gemini call (faster, sharper vision naming),
+      // while non-preview batches stay at 100 files per call.
+      const batches: Array<typeof files> = [];
+      const filesWithPreviews = files.filter((f) => previews.has(f.id));
+      const filesWithoutPreviews = files.filter((f) => !previews.has(f.id));
+      for (let offset = 0; offset < filesWithPreviews.length; offset += PREVIEW_CHUNK_SIZE) {
+        batches.push(filesWithPreviews.slice(offset, offset + PREVIEW_CHUNK_SIZE));
+      }
+      for (let offset = 0; offset < filesWithoutPreviews.length; offset += CHUNK_SIZE) {
+        batches.push(filesWithoutPreviews.slice(offset, offset + CHUNK_SIZE));
+      }
+
+      const canonicalList = Array.from(canonicalFolderMap.values());
+      const existingFoldersBlock = canonicalList.length > 0
+        ? `\nCanonical Folders Already Created (REUSE these exact folder paths whenever a file fits, do not invent near-duplicates):\n${JSON.stringify(canonicalList)}\n`
+        : '';
+
       const planBatch = async (batch: typeof files) => {
         const compactBatch = batch.map((f) => ({
           fileId: f.id,
@@ -917,14 +981,14 @@ Perform your First Assessment now:
         }));
         const pictures = batch.filter((f) => previews.has(f.id));
 
-        const prompt = `You are Prospers Solutions File Organizer. The user has reviewed your first assessment, answered all 5 questions, and granted permission to organize and rename their files.
+        const prompt = `You are Prospers Solutions File Organizer. The user has reviewed your first assessment, answered all 5 questions, and granted permission to organize and suggest clearer names for their files.
 
 User Command:
 "${command?.trim() || 'Organize similar files into clean category folders and improve messy filenames.'}"
 
 Proposed Category Guide:
 ${JSON.stringify(proposedCategories ?? [], null, 2)}
-
+${existingFoldersBlock}
 User's Answers to the 5 Clarifying Questions:
 ${(answers ?? []).map((a, i) => `${i + 1}. Q: ${a.question}\n   User Answer: ${a.answer}`).join('\n')}
 
@@ -932,13 +996,14 @@ Files in This Batch (${batch.length} files):
 ${JSON.stringify(compactBatch, null, 2)}
 
 Instructions:
-1. Assign EVERY file in this batch (matching exact \`fileId\`) to a clean, well-named \`targetFolder\` (e.g. "Financial & Invoices/2026" or "Photos & Media") grouping similar files together according to the user's answers. Reuse the same folder names across files; do not invent near-duplicate folder names.
-2. Provide a clean \`newFileName\` (shown to the user as a name IDEA they can choose to use; files are never renamed automatically) that follows the user's naming preference while keeping the original file extension intact. If the user asked NOT to rename files or the filename is already clean, keep \`newFileName\` identical to \`name\`.
-3. Provide a brief 4-10 word \`reason\` explaining the grouping or rename.
-4. When a file has \`photoTakenDate\`, that is the real date the photo or video was taken: use it (not modifiedDate) for any date-based folders or date-prefixed names. Month folders should look like "03 - March" so they sort in order.
-5. Files with \`hasPicture: true\` come with a small picture, sent after this text and labelled with its fileId. LOOK at each picture. Give it a \`newFileName\` that says what the photo shows in 2 to 6 plain everyday words (for example "Houseplant new leaf", "Copper wire bundle", "Electrical ballast label", "App home screen"), with the date in front when known, like "2026-11-30 - Houseplant new leaf.jpg". You may also use what the pictures show to group them into clear folders (for example "Plants", "Work Photos", "Documents & IDs").
-6. PRIVACY: if a picture shows a document, card or screen with personal information (ID or health card, licence, passport, certificate, lease, contract, bank or bill details), name only the KIND of item (for example "ID card front", "Birth certificate", "Lease page 8"). NEVER copy numbers, names, addresses, dates of birth, account details or any other personal details you can read in a picture into a file or folder name.
-7. In \`batchSummary\`, say you SUGGESTED names (the user chooses which to use). Never say files were renamed.`;
+1. Assign EVERY file in this batch (matching exact \`fileId\`) to a clean, well-named \`targetFolder\` (e.g. "Financial & Invoices/2026" or "Photos & Media") grouping similar files together according to the user's answers. Reuse the exact same folder names across files; do not invent near-duplicate folder names.
+2. If the user's answers say to KEEP existing subfolders and tidy inside them, preserve each file's existing subfolder hierarchy as the parent path and organize files/sub-subfolders cleanly inside it. Otherwise, re-group all files cleanly into logical folders & subfolders.
+3. Provide a clean \`newFileName\` (shown to the user as a name IDEA they can choose to use; files are never renamed automatically) that follows the user's naming preference while keeping the original file extension intact. If the user asked NOT to rename files or the filename is already clean, keep \`newFileName\` identical to \`name\`.
+4. Provide a brief 4-10 word \`reason\` explaining the grouping or rename.
+5. When a file has \`photoTakenDate\`, that is the real date the photo or video was taken: use it (not modifiedDate) for any date-based folders or date-prefixed names. Month folders should look like "03 - March" so they sort in order.
+6. Files with \`hasPicture: true\` come with a small picture, sent after this text and labelled with its fileId. LOOK at each picture. Give it a \`newFileName\` that says what the photo shows in 2 to 6 plain everyday words (for example "Houseplant new leaf", "Copper wire bundle", "Electrical ballast label", "App home screen"), with the date in front when known, like "2026-11-30 - Houseplant new leaf.jpg". You may also use what the pictures show to group them into clear folders (for example "Plants", "Work Photos", "Documents & IDs").
+7. PRIVACY: if a picture shows a document, card or screen with personal information (ID or health card, licence, passport, certificate, lease, contract, bank or bill details), name only the KIND of item (for example "ID card front", "Birth certificate", "Lease page 8"). NEVER copy numbers, names, addresses, dates of birth, account details or any other personal details you can read in a picture into a file or folder name.
+8. In \`batchSummary\`, say you SUGGESTED names (the user chooses which to use). Never say files were renamed.${languageDirective(language)}`;
         // Text first, then each picture with its fileId, so the AI can match them up
         const contents = pictures.length
           ? [
@@ -1005,7 +1070,8 @@ Instructions:
           };
         } catch (err) {
           // Bad key: stop the whole run. Anything else: this batch gets simple by-type folders instead.
-          if (formatApiError(err).status === 403) throw err;
+          const raw = err instanceof Error ? err.message : String(err);
+          if (raw.includes('PERMISSION_DENIED') || raw.includes('API_KEY_INVALID') || raw.includes('403')) throw err;
           console.error('Organize batch failed, using simple grouping for it:', err);
           batchesWithoutAi++;
           return null;
@@ -1021,7 +1087,7 @@ Instructions:
         }
 
         for (const cat of parsed?.categories ?? []) {
-          const safeFolder = sanitizeFolderPath(cat.folderPath);
+          const safeFolder = registerCanonicalFolder(cat.folderPath);
           if (!categoryDescriptions.has(safeFolder)) {
             categoryDescriptions.set(safeFolder, cat.description);
           }
@@ -1030,7 +1096,7 @@ Instructions:
         const opById = new Map((parsed?.operations ?? []).map((op) => [op.fileId, op]));
         for (const file of batch) {
           const matched = opById.get(file.id);
-          const safeFolder = sanitizeFolderPath(
+          const safeFolder = registerCanonicalFolder(
             matched?.targetFolder || (file.extension ? `${file.extension.toUpperCase()} Files` : 'Other Files')
           );
           const safeNewName = sanitizeFileNamePreservingExt(

@@ -1,8 +1,13 @@
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
+import { I18nProvider } from './lib/i18n';
 import './index.css';
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(
+  <I18nProvider>
+    <App />
+  </I18nProvider>
+);
 
 // Save the app on this device so the File Organizer opens without internet.
 // Skipped inside the phone app (its files are already on the phone) and during development.

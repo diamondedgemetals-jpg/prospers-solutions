@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Clock, Loader2 } from 'lucide-react';
 import type { SubQuestionItem } from '../types/research';
+import { useI18n } from '../lib/i18n';
 
 export type ResearchPhase = 'searching' | 'researching' | 'synthesizing';
 
@@ -29,6 +30,7 @@ export function ResearchProgressPanel({
   statusDetail,
   sourcesFoundCount,
 }: ResearchProgressPanelProps) {
+  const { t } = useI18n();
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
 
   useEffect(() => {
@@ -56,33 +58,33 @@ export function ResearchProgressPanel({
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-5 border-b border-slate-100">
         <div className="space-y-1.5">
           <div className="flex items-center gap-2 text-xs text-blue-700 font-medium">
-            <span>Live Web Verification</span>
+            <span>{t('resLiveCheck')}</span>
             <span aria-hidden="true">·</span>
-            <span className="tabular-nums">{percent}% complete</span>
+            <span className="tabular-nums">{percent}% {t('resCompletePct')}</span>
           </div>
           <h2 className="text-xl sm:text-2xl font-bold text-slate-900">
-            {reportTitle || 'Investigating Sub-Questions...'}
+            {reportTitle || t('resPlanningTitle')}
           </h2>
           <p className="text-sm text-slate-600">{statusDetail}</p>
         </div>
 
         <div className="flex items-center gap-4 text-xs text-slate-500 font-mono tabular-nums shrink-0">
           <div>
-            <span className="text-slate-900 font-semibold">{sourcesFoundCount}</span> sources found
+            <span className="text-slate-900 font-semibold">{sourcesFoundCount}</span> {t('resSourcesFound')}
           </div>
           <span aria-hidden="true">·</span>
           <div>{formatElapsed(elapsedSeconds)}</div>
         </div>
       </div>
 
-      {/* Segmented Visual Progress Bar (Zero inline styles, compositor-friendly) */}
+      {/* Segmented Visual Progress Bar */}
       <div className="space-y-2">
         <div className="flex items-center justify-between text-xs text-slate-500 tabular-nums">
           <span>
-            {completedIndices.length} of {enabledQuestions.length} sub-questions verified
+            {completedIndices.length} {t('orgOf')} {enabledQuestions.length} {t('resSubQVerified')}
           </span>
           <span>
-            {phase === 'synthesizing' ? 'Finalizing citations & summary' : 'Step-by-step search'}
+            {phase === 'synthesizing' ? t('resFinalizing') : t('resStepSearch')}
           </span>
         </div>
 
@@ -109,7 +111,6 @@ export function ResearchProgressPanel({
               />
             );
           })}
-          {/* Final synthesis segment */}
           <div
             className={`h-full flex-1 rounded-full transition-opacity duration-200 ${
               phase === 'synthesizing' ? 'bg-blue-600 animate-pulse' : 'bg-slate-200'
@@ -169,13 +170,12 @@ export function ResearchProgressPanel({
                       : 'text-slate-400'
                 }`}
               >
-                {isCompleted ? 'Verified' : isActive ? 'Researching...' : 'Queued'}
+                {isCompleted ? t('resStatusVerified') : isActive ? t('resStatusResearching') : t('resStatusQueued')}
               </span>
             </div>
           );
         })}
 
-        {/* Final Synthesis & Citation Audit Step */}
         <div
           className={`p-4 flex items-start justify-between gap-4 transition-colors duration-150 ${
             phase === 'synthesizing' ? 'bg-blue-50/50' : 'bg-white'
@@ -195,11 +195,9 @@ export function ResearchProgressPanel({
                   phase === 'synthesizing' ? 'text-blue-950 font-semibold' : 'text-slate-500'
                 }`}
               >
-                Compile Executive Report, Confidence Gaps &amp; Recommendation
+                {t('resCompileTitle')}
               </div>
-              <p className="text-xs text-slate-500">
-                Cross-checking primary sources and formatting inline citations.
-              </p>
+              <p className="text-xs text-slate-500">{t('resCompileDesc')}</p>
             </div>
           </div>
 
@@ -208,7 +206,7 @@ export function ResearchProgressPanel({
               phase === 'synthesizing' ? 'text-blue-700' : 'text-slate-400'
             }`}
           >
-            {phase === 'synthesizing' ? 'Synthesizing...' : 'Queued'}
+            {phase === 'synthesizing' ? t('resStatusSynthesizing') : t('resStatusQueued')}
           </span>
         </div>
       </div>

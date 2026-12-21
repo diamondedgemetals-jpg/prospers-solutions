@@ -1,3 +1,17 @@
+# v1.7: One-tap simplicity, 4 languages, big folders & photo previews (Dec 21, 2026)
+
+**Why:** Fine-tuning v1.6 for everyday, non-technical users, large nested folders (2,000–5,000+ files), multilingual support, and smoother Android usage.
+
+- **Organizer first & cleaner navigation:** Opens directly on **File Organizer**; slim top nav reordered (`Organizer`, `Research`, `Saved`, `Help`, `Settings`) with the duplicate desktop switcher removed. Readable typography hierarchy (medium body, bold headings and buttons) replaces all-bold text.
+- **One-tap Language button (EN / FR / ES / HI):** Header dropdown switches the entire UI, Help & Terms, offline planner questions, and all AI responses between English, French, Spanish, and Hindi (remembered across visits).
+- **Streamlined Web Research:** Single prompt box + **Search** button, everyday starter prompts, and extra toggles tucked under collapsed **Options**.
+- **Big nested folders (up to 5,000 per run, 25,000 scanned):** Desktop primary button is now **Pick a Folder** (secondary **Pick Files**). Assessment sends a full subfolder map + stratified sample, asks whether to **Re-group everything** or **Keep existing subfolders and tidy inside each one**, chunks AI calls (`<=200` files / `<=20` previews) with live progress and folder reuse, and queues extra files via **Organize Next**. Software projects stay intact under `Projects/<name>/...`.
+- **Smoother Organizer flow:** **"Add more files"** on the ready card; remembered Terms agreement; switching to Help/Terms/other views keeps your Organizer session alive; lazy **photo thumbnails + tap-to-preview lightbox** (`<dialog>`), **inline filename editing** right in Folders view, and capped/paginated rendering for large folders.
+- **Android improvements:** Unique timestamped run folders, in-app **"Undo Everything"**, Android 9–10 storage permission prompt, and hardware **Back button** support via `@capacitor/app`. Version `1.7` (`versionCode 8`).
+- **Server & AI hygiene:** Unthrottled `GET /api/health` + silent startup wake-up ping, clean consumer-friendly error messages, smaller parallel preview batches (`20`), smarter Sort My Photos AI ideas (cryptic non-duplicate photos only), broadened `<1 year old` overrule (`Old Files` / `Archive` / `Archives`), and Unicode-aware `isCryptic()` checks.
+
+---
+
 # Sleeker, more guided organizer + Help + Terms (Nov 30, 2026)
 
 **Why:** Paul tested 1.5: buttons too big, too much reading, not obvious where to go next.
